@@ -1,4 +1,4 @@
-# Image Spectrumizer 5.9
+# Image Spectrumizer 5.9.0
 
 ![Screenshot](img2spec2.jpg)
 
@@ -46,6 +46,19 @@ Dithering engine is powered by vendored [libdither](https://github.com/robertkis
 
 PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 
+### Desktop UI
+
+- Modern **Dear ImGui 1.93.2 docking** layout: `Image`/`Zoomed*` centre, `Modifiers`/`Export`/`Keyframes` right, `Add Modifiers`/`Options` left, `Histograms`/`Cell inspector`/`Attrib/bitmap` bottom; drag, tab and save layout (Window → Reset layout restores default).
+- **Undo/Redo** (snapshot-based, debounced, `Ctrl+Z` / `Ctrl+Y`, Edit menu); in keyframe mode separate undo/redo for the keyframe table.
+- **Presets**: Modifiers panel lists `<config>/presets/*.json` (Load/Del/Rename/Save as/Refresh) with built-in starters; File → Load/Save preset dialogs for arbitrary paths; overwrite/delete confirmations and status messages.
+- **Autosave** to `<config>/img2spec_autosave.isw` every 60 s while editing (File → Recover autosave).
+- **Preview modes**: `All | Original | Modified | Result | A/B` (A/B = draggable split between Original and Result), persisted in workspace.
+- **Dither galleries** with live thumbnails: Ordered (43), Error Diffusion (19), Mono Dither (11 families); click a thumbnail to pick, parametric ordered entries follow current Variable/Gradient settings.
+- **Cell inspector** window + zoomed tooltips (cell/pixel, Result/Modified/Original RGB, ZX attribute/ink/paper/bright/flash); hover tracking also on main previews.
+- **Themes** Classic/Dark/Light and **UI scale** 0.75–2.0x (HiDPI) in Options.
+- Per-user configuration directory (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): presets, autosave, `imgui.ini`, crash log.
+- Unsaved-changes prompt on exit; keyboard shortcuts `Ctrl+O` (load workspace), `Ctrl+S` (save), `Ctrl+E` (export video), `Space`/arrows in video mode.
+
 ### Video Mode
 
 - Load video files (MP4, MOV, AVI, etc.) via ffmpeg
@@ -56,6 +69,9 @@ PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 - Configurable quality (CRF/QP, mp4/mkv) and scale multiplier (1x-32x)
 - Export range: In/Out markers with RMB-drag on the timeline (LMB keeps scrubbing), sliders + exact frame fields in the Export window; off-range timeline parts are dimmed
 - Audio muxed from source during encoding (single pass, AAC; cut to the export range)
+- Playback **Loop** (repeats In–Out), scrub **frame skip** (refresh every N-th frame), In/Out jump buttons, `loading...` indicator and last-frame processing time
+- Export **presets** (MP4 x1/x4, MKV x2, GIF x2), **export queue** (Add to queue / Start queue / Clear queue), ffmpeg/ffprobe status check, rough output size/time estimate
+- Export formats validated by end-to-end test `video_export_e2e`
 
 GUI export, progress and cancellation use the cross-platform triple-pipe pipeline (`ffmpeg → img2spec --pipe → ffmpeg`) and work on Windows, Linux and macOS. The [Terminal video pipeline](#macos) remains available for scripting; ffmpeg and ffprobe must be in PATH (or next to the executable).
 
@@ -69,6 +85,7 @@ GUI export, progress and cancellation use the cross-platform triple-pipe pipelin
 - Navigation buttons: `|< key`, `< key`, `> key`, `>| key`
 - Sidecar storage: `<video>.keyframes.json` next to the video file
 - Full snapshots: modifier stack, device type, and all options
+- **Keyframes window** (dockable): key list with frame/modifier count, jump by click, Add/Update, Delete, Copy/Paste, Undo/Redo key, interpolation with Linear / Ease in-out curve, live-vs-keyframe mismatch indicator
 
 ### CLI & Pipe Mode
 

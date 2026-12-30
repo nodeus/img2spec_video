@@ -1,20 +1,30 @@
 # Changelog
 
-## Unreleased — M0–M6 (foundation, performance, UI, release)
+## 5.9.0 — Foundation, performance, docking UI, CLI batch & release
+
+First fork release with M0–M6 + P0–P4 improvements. Version 5.9.0, package `img2spec_video-5.9.0-<platform>`.
 
 ### Infrastructure / performance (M0–M3)
 - Black-box golden/CLI compatibility tests, benchmark scripts, CI matrix (Windows/Linux/macOS), CMake presets, platform/process/video/CLI modules; async video preview (FrameLoader), keyframe correctness and range-key shifting (M0–M2)
 - Deterministic NoiseModifier LCG; libdither flat palette cache, SSE2 palette search, Riemersma address cache, ordered/errordiff precomputation; MinMax/Edge fast paths; ~1.8–4.6x faster processing (M3, `docs/m3-performance.md`)
 - Video pipeline benchmark (`tests/benchmark_video.py`)
 
-### UI / product (M4–M5)
+### UI / product (M4–M5 + P1/P4)
 - ImGui upgraded to 1.93.2 docking branch (SDL2 + OpenGL2 backends); DockSpace layout with reset, dockable helper windows, rewritten Curve widget
-- Undo/Redo (snapshot-based, debounced), presets (file dialog + presets list in Modifiers panel), autosave/recover, preview modes (All/Original/Modified/Result), cell inspector window, dither galleries with thumbnails (ordered/errdiff/mono)
-- Scale/Position fix on the generated startup image; live status messages; user config dir for presets/autosave/imgui.ini
+- Undo/Redo (snapshot-based, debounced), presets (file dialog + presets list in Modifiers panel with built-in starters, rename, overwrite/delete confirmation), autosave/recover, user config directory for presets/autosave/`imgui.ini`/crash log
+- Preview modes `All / Original / Modified / Result / A/B` (split Original/Result with draggable divider); cell inspector window and zoomed tooltips (ZX attrs); dither galleries with live thumbnails (ordered 43 / error diffusion 19 / mono 11)
+- Themes Classic/Dark/Light, UI scale 0.75–2.0x (HiDPI), status messages in menu bar, unsaved-changes prompt, Ctrl+O/S/E + video Space/arrows
+- Video: Loop over In–Out range, scrub frame skip (1–8), `loading...` indicator, last-frame processing time, In/Out jump buttons, export presets (MP4 x1/x4, MKV x2, GIF x2), export queue, rough output size/time estimate, ffmpeg/ffprobe status with Recheck
+- Keyframes: dockable Keyframes window (list with frame/modifier count, Add/Update, Delete, Copy/Paste), keyframe-table Undo/Redo, easing Linear/Ease in-out, live-vs-keyframe mismatch indicator
+- Zoomed views drawn via `DrawList::AddImage` grid; `attr_bitm()` cached by image epoch; ScalePos identity fast path
+- Scale/Position fix on the generated startup image; modifier Move up button; Add Modifiers button stretch fix; `gOptAutosave`, `gOptUiScale`, `gOptTheme`, `gOptScrubSkip`, `gOptKeyEase`, `gOptPreviewMode` in Config
 
 ### Fixes / tooling
-- Deterministic seedable PRNG in libdither (grid/kallebach/varerrdiff/noise/jitter) + `MonoDither.mSeed`
-- Undo/Redo disabled while keyframes are loaded; modifier Move up button; Add Modifiers button width fix; `--ui-smoke` ID-conflict test; preset/history selftests; release packaging (CPack) and release workflow (M6, `docs/m6-release.md`)
+- Deterministic seedable PRNG in libdither (grid/kallebach/varerrdiff/noise/jitter) + `MonoDither.mSeed`; test `dither_determinism`
+- Undo/Redo disabled for live stack while keyframes are loaded (keyframe-table undo/redo instead); `--ui-smoke` ID-conflict test; preset/cell/autosave selftests; `batch_cli`, `video_export_e2e`; 12 CTest suites
+- CLI: `--batch <in> <out>`, `--batch-format png|scr|h|inc`, `--batch-recursive`, `--batch-stdin` (JSON lines), `--preset <file>`
+- Release: CPack (ZIP Windows/macOS with SDL2.dll on Windows, TGZ Linux), Windows version resource, `release.yml` derives version from tag and uploads `.sha256`, `check_benchmark.py` CI gate
+- Docs: README/README_ru/AGENTS/plan/TODO/tests/README, `docs/m0`–`docs/m6`, release notes
 
 ## 5.9 — GIF Export Progress & ETA
 

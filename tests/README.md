@@ -107,6 +107,27 @@ clip with ffmpeg and checks sequential frames against synchronous
 backward seek, cached repeat, non-blocking `take()`, and stop/restart. Returns
 CTest skip code 77 when ffmpeg is not available.
 
+## Additional suites (P0–P4)
+
+* `cell_selftest` (`--cell-selftest`) — ZX cell inspector attributes/ink/paper,
+  `cell_height()` and invalid-cell text.
+* `autosave_selftest` (`--autosave-selftest`) — workspace `saveworkspace_to` →
+  `loadworkspace` roundtrip (uses the user config dir; set
+  `IMG2SPEC_CONFIG_DIR` to a temp path to isolate).
+* `dither_determinism` (`test_dither_determinism.py`) — stochastic MonoDither
+  families (Threshold noise, Grid, Kallebach, Variable Error Diffusion) produce
+  identical SHA-256 across runs more than 1 s apart.
+* `ui_smoke` (`test_ui_smoke.py`) — opens the GUI for 40 frames with a moving
+  synthetic cursor on `legacy_v54.isw` and fails on ImGui ID conflicts; skips
+  (77) without a display.
+* `batch_cli` (`test_batch.py`) — `--batch` folder conversion (`scr`/`png`),
+  `--batch-recursive`, and `--batch-stdin` JSON lines.
+* `video_export_e2e` (`test_video_export.py`) — ffmpeg decode → `--pipe` →
+  libx264 encode, verifies frame count and `ffprobe` output; skips (77) without
+  ffmpeg/ffprobe.
+* `check_benchmark.py` — regression gate for `benchmark.py` JSON (generous
+  ms/frame ceilings, run in Linux CI).
+
 ## Recording baselines for a new platform
 
 Baselines are deliberately keyed by `sys.platform`. Build the reference v5.9

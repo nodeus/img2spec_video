@@ -6,7 +6,7 @@ C++17 GUI tool (SDL2 + ImGui) for converting images to ZX Spectrum / retro-platf
 
 ## Version
 
-Current: **5.9** (defined as `#define VERSION "5.9"` in `src/main.cpp:63`).
+Current: **5.9.0** (package version from CMake `project(Img2Spec VERSION 5.9.0)`; `VERSION` string passed to the compiler as `5.9`, fallback in `src/main.cpp`; Windows exe has FileVersion/ProductVersion 5.9.0).
 
 ## Build
 
@@ -33,12 +33,14 @@ Requires `mingw-w64-cmake` (e.g. Arch AUR).
 ## Source layout
 
 - `src/main.cpp` — entry point and still the largest file: GUI, video state, pipe mode, keyframes, image processing glue. `main()` parses CLI options before any SDL/OpenGL call; `--pipe` and one-shot exports never create a window.
-- `src/core/` — `cli.*` (argument parsing), `convert.*` (pure pixel/colour conversions).
+- `src/core/` — `cli.*` (argument parsing: `--pipe`, `--keys`, `--dump-*`, `--interpolate`, `--preset`, `--batch`, `--batch-format`, `--batch-recursive`, `--batch-stdin`, `-p/-h/-i/-s`), `convert.*` (pure pixel/colour conversions).
+- `src/dither_gallery.h` — pattern galleries with live thumbnails (ordered/errdiff/mono).
 - `src/video/` — `video_decode.*` (ffprobe query + single-frame ffmpeg decode via platform process layer), `frame_loader.*` (asynchronous GUI preview decoder: persistent ffmpeg pipe + coalesced scrub requests).
 - `src/platform/` — `platform.*` (cwd/files/dirs/self exe/sleep/binary stdio), `process.*` (argv-based child processes and multi-stage pipelines without a shell), plus file-dialog shims (`win32.cpp`, `nonwin32.cpp`).
 - `src/*.h` — header-only device and modifier implementations (devices/modifiers still access globals declared in `main.cpp`, so include order there matters).
 - `img/` — screenshots for README (main-window.png, keyframes-ui.png, export-window.png).
-- `tests/` — black-box Python 3 compatibility tests, fixtures, golden baselines, benchmark (see `tests/README.md`).
+- `tests/` — black-box Python 3 tests, fixtures, golden baselines, benchmarks, video export E2E (see `tests/README.md`).
+- 12 CTest suites: `history_selftest`, `preset_selftest`, `cell_selftest`, `autosave_selftest`, `golden_pipe`, `cli_export`, `keyframes_semantics`, `dither_determinism`, `ui_smoke` (skip 77 без дисплея), `batch_cli`, `video_export_e2e` (skip 77 без ffmpeg), `frame_loader`.
 - `docs/` — milestone notes (`m0-baseline.md`, `m1-foundation.md`, `m2-video-keyframes.md`).
 - `.github/workflows/ci.yml` — Windows/Linux/macOS build + CTest CI.
 - `README.md` — English documentation.
@@ -65,7 +67,10 @@ Requires `mingw-w64-cmake` (e.g. Arch AUR).
 
 - ImGui is the upstream **1.93.2 WIP docking branch** in `src/imgui/` with the SDL2 + OpenGL2 backends (`imgui_impl_sdl2.*`, `imgui_impl_opengl2.*`); project widgets live in `imgui_user.h/.cpp` (old `IMGUI_INCLUDE_IMGUI_USER_INL` define and `imgui_impl_sdl.*` are gone). The main window uses `DockSpaceOverViewport` with `build_default_dock_layout()` (Window -> Reset layout); layout persists in git-ignored `imgui.ini`. Undo/Redo history (`history_*` in `main.cpp`) is snapshot-based with 500 ms debounce and `--history-selftest` CTest; presets are in File -> Load/Save preset.
 - ffmpeg must be in PATH or in the program folder for video export.
-- `--headless` and `--batch-stdin` are **not implemented** in code — do not reference them as functional.
+- `--headless` is **not implemented** in code — do not reference it as functional. `--batch-stdin` IS implemented (JSON lines input/output/format).
+- User config directory: `platform::user_config_dir()` (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`, override `IMG2SPEC_CONFIG_DIR`; fallback cwd) stores `presets/`, `img2spec_autosave.isw`, `imgui.ini`, `img2spec_crash.log`. Video keyframe sidecar still lives next to the video (`<video>.keyframes.json`).
+- Keyframes: sorted table in `src/keyframemanager.h`, auto-capture, interpolation with `gOptKeyEase` (0 linear, 1 smoothstep), keyframe-table undo/redo stacks, live-vs-keyframe indicator; while keyframes are loaded live-stack undo/redo is off (Ctrl+Z/Y act on the keyframe table).
+- Tests/benchmarks: `tests/check_benchmark.py` gates `benchmark.py` JSON in Linux CI; `--ui-smoke` checks ImGui ID conflicts; hidden `--*-selftest` flags need no window.
 - Performance-sensitive code (M3, see `docs/m3-performance.md`): `NoiseModifier` uses a local MSVC-compatible LCG instead of `rand()` (bit-identical output across platforms); libdither palette lookups use `PaletteFlatCache` plus planar sRGB squared distance; ZX/C64 palette searches have SSE2 paths guarded by `IMG2SPEC_SSE2_PALETTE`/`LD_SSE2_DOUBLE_SEARCH` with scalar fallbacks. Optimizations must keep golden/CLI baselines byte-identical.
 - Benchmarks: `python tests/benchmark.py --exe ... --runs 2 --frames 8 --json ...` (pipe core); `python tests/benchmark_video.py --exe ... --workspace ...` (full ffmpeg decode -> `--pipe` -> encode chain).
 - Tests/CI: run CTest after building (`ctest --test-dir build -C Release --output-on-failure` on Windows; `ctest --test-dir build --output-on-failure` on Linux/macOS; one-shot CLI and `--pipe` no longer need an X display). Golden hashes are per-platform in `tests/golden_manifest.json` and `tests/cli_manifest.json`; no baseline for a platform falls back to a determinism check. No lint.
