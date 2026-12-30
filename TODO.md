@@ -1,138 +1,63 @@
-# TODO — Performance Audit & Improvement Plan
+# TODO — текущий backlog img2spec_video (после релиза 5.9.0)
 
-## Audit Summary
+Исторический аудит v5.4 закрыт (фазы 1–3 выполнены в M0–M3); актуальный
+подробный план и статусы — в `plan.md`. Ниже — оставшиеся пункты по
+приоритету.
 
-Full code audit of `src/main.cpp` (~3200 lines), modifier headers, and device headers.
-Date: 2026-09-15. Version: 5.4.
+## P2 — производительность (отложено, требует бенчмарков и проверки golden)
 
----
+- [ ] **ScalePos / stbir**: ускорить/кэшировать реальное масштабирование
+      (identity fast-path уже есть; ~2.8 мс/кадр на 320×200→256×192).
+- [ ] **ZX3x64**: ускорить поиск по 208 цветам (~3.4 мс сверх `zx_base`) без
+      изменения tie-break.
+- [ ] **Многопоточный `--pipe`/экспорт**: N воркеров с сохранением порядка
+      кадров (сейчас обработка однопоточная).
+- [ ] **Асинхронная обработка в GUI**: тяжёлые стеки не должны ронять
+      отзывчивость превью (drop/frame-skip или worker-поток).
 
-## Phase 1: Critical Bugs (HIGH — fix immediately)
+## P3 — платформы и релиз
 
-### 1.1 BlurModifier memory leak
-- **File**: `src/blurmodifier.h:72`
-- **Problem**: `float *buf = new float[...]` — no `delete[] buf`. Leaks ~6MB per frame with blur enabled.
-- **Fix**: Add `delete[] buf` before end of `process()`, or better — pre-allocate as class member.
+- [ ] **Baseline-манифесты `linux`/`darwin`**: выполнить
+      `python3 tests/test_golden.py --exe build/img2spec_video --update` и
+      `python3 tests/test_cli.py --exe build/img2spec_video --update` на
+      Ubuntu/macOS, закоммитить секции манифестов (сейчас CI в
+      deterministic-режиме).
+- [ ] **Релизные артефакты**: macOS `.app` bundle + universal
+      (`arm64`/`x86_64`) + codesign/notarization; Linux self-contained
+      (AppImage или `.deb`).
+- [ ] Проверить release workflow на теге и при необходимости ужесточить
+      (matrix smoke, подпись/контрольные суммы).
 
-### 1.2 Redundant bitmap_to_float() call
-- **File**: `src/main.cpp:352`
-- **Problem**: `bitmap_to_float(gBitmapOrig)` is called unconditionally, then ScalePosModifier calls it again at `scaleposmodifier.h:121`, overwriting the result. 524K iterations wasted every frame.
-- **Fix**: Move `bitmap_to_float()` into ScalePosModifier exclusively, or skip it in `process_image()` when ScalePos is in the stack.
+## P4 — продуктовые доработки
 
-### 1.3 Button callbacks block UI
-- **File**: `src/main.cpp:2874-2889`
-- **Problem**: Navigation buttons (`|<`, `<`, `-10`, `+10`, `>`, `>|`) call `get_video_frame()` directly in ImGui callbacks, freezing UI.
-- **Fix**: All buttons should set `gVideoPendingFrame` instead. Frame loads after `ImGui::Render()`.
+- [ ] **Кастомные палитры/устройства**: импорт/редактор палитры,
+      пользовательские форматы дампов.
+- [ ] **Пресеты/workspace**: расширенная библиотека пресетов, привязка
+      пресетов к видео/keyframes, MRU последних файлов, автосейв рядом с
+      видео.
+- [ ] Рекурсивный `--batch` с сохранением структуры каталогов (сейчас
+      плоский префикс `sub_`).
 
----
+## P1 — мелкие UX-остатки
 
-## Phase 2: Performance — Hot Path Optimizations (MEDIUM)
+- [ ] Превью ключей в списке окна Keyframes.
+- [ ] Подсказки отдельных параметров MonoDither (и GIF-настроек).
+- [ ] Ручной UI-аудит: растяжение кнопок/подписи/слайдеры во всех окнах.
 
-### 2.1 Pre-allocate modifier buffers
-- **Files**: `errordiffusiondithermodifier.h:81`, `edgemodifier.h:111-112`, `blurmodifier.h:72`, `minmaxmodifier.h:101`, `scaleposmodifier.h:84`
-- **Problem**: Heap allocation (`new float[]`) on every `process()` call. Edge allocates 2x 6MB, Blur allocates 18MB per call.
-- **Fix**: Add buffer members to each modifier class. Resize only when resolution changes (check `gDevice->mXRes * gDevice->mYRes`).
+## Технический долг
 
-### 2.2 Replace floor() in float_to_color()
-- **File**: `src/main.cpp:256-258`
-- **Problem**: `floor()` is expensive library call per pixel. Called for every pixel in `float_to_bitmap()` (up to 500K times).
-- **Fix**: Replace with `(int)(value * 255.0f + 0.5f)` or simply `(int)(value * 255.0f)`.
+- [ ] Разбить `main.cpp` (~3000+ строк) на модули панелей (Image,
+      Modifiers/Presets, Keyframes, Options, Export, History); убрать
+      дублирование `#ifdef _WIN32`.
+- [ ] Почистить предупреждения MSVC (`C4312`, `C4244`, `LNK4217`), мёртвый
+      код и закомментированные блоки; убрать legacy `gOptImagesDocked` из
+      Config или явно документировать.
+- [ ] Проверить `docs/m0`–`docs/m6` на актуальность после релиза.
 
-### 2.3 Debounce sidecar file writes
-- **File**: `src/main.cpp:1361, 1372` (calls `keyframe_save_sidecar()`)
-- **Problem**: Full JSON serialize + disk write on every slider drag in video mode.
-- **Fix**: Debounce — only save after 500ms of no changes. Use a timer flag.
+## Проверки перед следующим релизом
 
-### 2.4 Combine ffprobe calls in load_video()
-- **File**: `src/main.cpp:1107-1138`
-- **Problem**: 3 separate `run_pipe()` calls to ffprobe, each spawning a process.
-- **Fix**: Single call: `ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate -show_entries format=duration -of csv=p=0`
-
-### 2.5 Cache histograms
-- **File**: `src/main.cpp:2709-2720`
-- **Problem**: `calc_histogram()` called 3 times per frame (on gBitmapOrig, gBitmapProc, gBitmapSpec) while histogram window is open.
-- **Fix**: Compute only when `gDirty` is set. Cache results.
-
----
-
-## Phase 3: Architecture — Separation of Concerns (MEDIUM)
-
-### 3.1 Extract KeyframeManager
-- **Lines**: `main.cpp:1157-1533`
-- **What**: Move `VideoKeyframe` struct, `gKeyframes[]`, `gKeyframeCount`, and all `keyframe_*()` functions into `src/keyframemanager.h`.
-- **Benefit**: Isolates ~380 lines of keyframe logic. Testable independently.
-
-### 3.2 Extract VideoPipeline
-- **Lines**: `main.cpp:1008-1155`
-- **What**: Move `get_video_frame()`, `load_video()`, `run_pipe()`, video globals into `src/videopipeline.h`.
-- **Benefit**: Video decode/export logic separated from UI.
-
-### 3.3 Extract ExportManager
-- **Lines**: `main.cpp:1578-2018`
-- **What**: Move `start_video_export()`, `poll_video_export()`, `cancel_video_export()` into `src/exportmanager.h`.
-- **Benefit**: ~440 lines of export logic isolated.
-
-### 3.4 Remove ImGui coupling from Modifier base
-- **File**: `src/modifier.h:23-86`
-- **Problem**: `Modifier` base class directly calls ImGui. Impossible to use without GUI.
-- **Fix**: Move `complexsliderfloat()`/`complexsliderint()` to a separate utility. Keep `Modifier::ui()` as virtual but accept a render context.
-- **Status**: PARTIAL (2026-09-17, `src/imgui_utils.h`) — slider helpers extracted as free
-  functions, zero call-site changes (12 unqualified call sites resolve via include order).
-  `common()` and `ui()` signatures intentionally untouched: a render-context parameter
-  would churn all 14 modifiers for no functional gain without test coverage.
-
----
-
-## Phase 4: Performance — Advanced (LOW, long-term)
-
-### 4.1 Async video frame loading
-- **Problem**: `get_video_frame()` blocks UI. Currently deferred via `gVideoPendingFrame` only for slider.
-- **Fix**: Background thread for ffmpeg decode. Queue results. Show loading indicator.
-
-### 4.2 Direct modifier interpolation (eliminate JSON round-trip)
-- **File**: `main.cpp:1250` (`keyframe_build_interpolated`)
-- **Problem**: JSON serialize→deep_copy→modify→deserialize→free per interpolated frame.
-- **Fix**: Interpolate directly between live modifier objects. Add `lerp(Modifier* a, Modifier* b, float t)` to Modifier interface.
-
-### 4.3 SIMD for simple modifiers
-- **Files**: `rgbmodifier.h`, `contrastmodifier.h`, `superblackmodifier.h`, `noisemodifier.h`
-- **Problem**: Per-pixel sequential loops for trivial operations.
-- **Fix**: SSE2/AVX intrinsics for batch processing (load 8 floats, add/multiply, store).
-
-### 4.4 Background thread for image processing
-- **Problem**: `process_image()` + `gDevice->filter()` runs synchronously on main thread.
-- **Fix**: Double-buffer: process into back buffer, swap on completion.
-
-### 4.5 Binary keyframe format
-- **Problem**: JSON snapshots are large and slow to parse.
-- **Fix**: Binary format for keyframe storage (faster load/save, less memory).
-
----
-
-## Execution Order
-
-```
-Phase 1 (bugs)     → DONE (commit caeb09b, branch develop/feature/perf-phase1-2)
-Phase 2 (hot path) → DONE (commit caeb09b)
-Phase 3 (arch)     → 3.1 DONE (keyframemanager.h, 661e301),
-                      3.2 DONE (videopipeline.h, 5b0ec29),
-                      3.3 DONE (exportmanager.h, 5acedf1),
-                      3.4 OPEN (deferred: touches all 14 modifiers, no test coverage)
-Phase 4 (advanced) → DEFERRED (measured 2026-09-17: 30 frames pipe test,
-                      0.34s w/o keys vs 0.35s with JSON interpolation —
-                      round-trip ~0.3ms/frame vs ~11ms processing, no ROI)
-```
-
-## Verification
-
-- Release build (VS2022, `build/Release/img2spec_video.exe`): 0 errors.
-- Pipe test (`--pipe`, 5-modifier stack incl. Blur/Edge/MinMax/ErrorDiffusion/ScalePos,
-  2 frames 256x192): output bit-identical to pre-change baseline.
-- Pipe test with `--keys` + `--interpolate`: output bit-identical to baseline.
-
-## Notes
-
-- No tests exist. All changes must be verified by manual build + run.
-- Build: CMake → VS2022 solution in `build/`. Binary: `build/Release/img2spec_video.exe`.
-- Commit messages: `type: описание` (mix of English conventional + Russian).
-- Remote: push to `img2spec_video` (GitHub), NOT `origin` (jarikomppa, read-only).
+- `ctest --test-dir build -C Release --output-on-failure` — 12/12 зелёные.
+- `python tests/benchmark.py --runs 2 --frames 8` + `tests/check_benchmark.py`.
+- Ручной смоук: Scale/Pos, Undo/Redo (live и keyframes), пресеты, галереи,
+      инспектор ячейки, видео/loop/очередь экспорта, A/B split, batch CLI.
+- `cpack` ZIP/TGZ, проверить содержимое и `SHA256SUMS`.

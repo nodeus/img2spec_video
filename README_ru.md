@@ -1,4 +1,4 @@
-# Image Spectrumizer 5.9 — Описание
+# Image Spectrumizer 5.9.0 — Описание
 
 GUI-утилита для конвертации изображений в формат ZX Spectrum и других ретро-платформ, с **обработкой видео**, **интерполяцией ключевых кадров**, **CLI-режимом пайпов** и **дизерингом на libdither** (19 ядер error diffusion, 43 ordered-матрицы, 10 режимов цветовой дистанции, моно-дизеринг).
 
@@ -42,6 +42,20 @@ ScalePos, Quantize, Ordered Dither, Error Diffusion Dither, Mono Dither, Edge, B
 
 PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассемблер-include (`.inc`)
 
+### Десктопный UI
+
+- Современный **Dear ImGui 1.93.2 docking**: `Image`/`Zoomed*` в центре, `Modifiers`/`Export`/`Keyframes` справа, `Add Modifiers`/`Options` слева, `Histograms`/`Cell inspector`/`Attrib/bitmap` снизу; окна можно перетаскивать, объединять во вкладки, раскладка сохраняется (Window → Reset layout сбрасывает).
+- **Undo/Redo** (снапшоты, дебаунс, `Ctrl+Z`/`Ctrl+Y`, меню Edit); в режиме keyframes — отдельные undo/redo таблицы ключей.
+- **Пресеты**: панель Modifiers показывает `<config>/presets/*.json` (Load/Del/Ren/Save as/Refresh) + встроенные стартовые пресеты; File → Load/Save preset для произвольных путей; подтверждения перезаписи/удаления, статус-сообщения.
+- **Автосохранение** в `<config>/img2spec_autosave.isw` раз в 60 с при изменениях (File → Recover autosave).
+- **Режимы превью**: `All | Original | Modified | Result | A/B` (A/B — перетаскиваемая граница Original/Result), сохраняется в workspace.
+- **Галереи dither** с превью: Ordered (43), Error Diffusion (19), Mono Dither (11 семейств); клик выбирает паттерн, параметрические ordered учитывают текущие Variable/Gradient.
+- **Инспектор ячейки** и тултипы в Zoomed-видах (ячейка/пиксель, RGB Result/Modified/Original, атрибут ZX, ink/paper/bright/flash); работает и на основных превью.
+- **Темы** Classic/Dark/Light и **масштаб UI** 0.75–2.0x (HiDPI) в Options.
+- Пользовательский конфиг-каталог (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): пресеты, автосейв, `imgui.ini`, crash log.
+- Предупреждение о несохранённых изменениях при выходе; горячие клавиши `Ctrl+O` (workspace), `Ctrl+S` (сохранить), `Ctrl+E` (экспорт видео), `Space`/стрелки в видео.
+- Встроенные горячие клавиши и подсказки для color distance, конвертации ZX, энкодеров/качества, семейств MonoDither.
+
 ### Видео-режим
 
 - Загрузка видеофайлов (MP4, MOV, AVI и др.) через ffmpeg
@@ -52,6 +66,9 @@ PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассембл�
 - Настройка качества (CRF/QP, mp4/mkv) и множителя масштаба (1x-32x)
 - Диапазон экспорта: маркеры In/Out с перетаскиванием ПКМ на таймлайне (ЛКМ продолжает листать кадры), слайдеры + точный ввод номера кадра в окне экспорта; части вне диапазона на таймлайне затемнены
 - Аудио мультиплексируется из источника в процессе кодирования (один проход, AAC; обрезается под диапазон экспорта)
+- **Loop** (повтор диапазона In–Out), **frame skip** при скраббинге (обновление каждый N-й кадр), кнопки перехода In/Out, индикатор `loading...` и время обработки последнего кадра
+- **Пресеты экспорта** (MP4 x1/x4, MKV x2, GIF x2), **очередь экспорта** (Add to queue / Start queue / Clear queue), статус ffmpeg/ffprobe, оценка размера/времени вывода
+- Форматы экспорта проверяются E2E-тестом `video_export_e2e`
 
 Экспорт из GUI, прогресс и отмена используют кроссплатформенный тройной пайп (`ffmpeg → img2spec --pipe → ffmpeg`) и работают на Windows, Linux и macOS. [Пайп в Terminal](#macos) остаётся для скриптов; ffmpeg и ffprobe должны быть в PATH (или рядом с исполняемым файлом).
 
@@ -64,6 +81,7 @@ PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассембл�
 - Маркеры на таймлайне (красные ромбы)
 - Навигация: `|< key`, `< key`, `> key`, `>| key`
 - Хранение: `<video>.keyframes.json` рядом с видеофайлом
+- **Окно Keyframes** (dockable): список ключей с кадром/числом модификаторов, переход по клику, Add/Update, Delete, Copy/Paste, Undo/Redo key, интерполяция Linear / Ease in-out, индикатор расхождения live-состояния с ключом
 
 ### CLI и режим пайпа
 
