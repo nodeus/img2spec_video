@@ -101,6 +101,7 @@ img2spec_video input.png workspace.isw -p output.png
 | `-i <file>` | Save assembler include output |
 | `-s <file>` | Save SCR output |
 | `--pipe --width W --height H` | Read raw RGB24 frames from stdin and write RGBA frames to stdout |
+| `--pipe-workers N` | Parallel processing of `--pipe` frames (N isolated worker contexts, ordered output; serial fallback with keyframes/dumps) |
 | `--interpolate` | Enable keyframe interpolation in pipe mode |
 | `--keys <file>` | Load keyframes for per-frame parameter switching |
 | `--dump-scr <dir>` | Save every processed frame as raw device dump (`frame%06d.<ext>`) into `<dir>` |

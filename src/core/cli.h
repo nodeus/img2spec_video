@@ -20,6 +20,7 @@ namespace core
 		bool pipe_mode;
 		int pipe_width;
 		int pipe_height;
+		int pipe_workers;
 		std::string keys_path;
 		std::string dump_scr_dir;
 		std::string dump_png_dir;
@@ -35,7 +36,7 @@ namespace core
 		std::vector<std::string> positional;
 
 		CliOptions()
-			: pipe_mode(false), pipe_width(0), pipe_height(0),
+			: pipe_mode(false), pipe_width(0), pipe_height(0), pipe_workers(1),
 			  interpolate(false), export_kind(EXPORT_NONE),
 			  batch_format("png"), batch_stdin(false), batch_recursive(false)
 		{
