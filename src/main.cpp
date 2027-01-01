@@ -1034,10 +1034,32 @@ void loadpreset()
 	loadpreset_file(FileName);
 }
 
-static const char *gBuiltinPresets[][3] = {
-	{ "ZX Spectrum default", "0", "ZXSpectrum" },
-	{ "ZX 3x64", "1", "ZX3x64" },
-	{ "C64 HiRes", "3", "C64Hires" },
+static const char *kBuiltinStackOrderedBayer8 =
+	"{\n"
+	"    \"Item[0]\": {\n"
+	"      \"Name\": \"OrderedDither\", \"Type\": 6, \"mEnabled\": 1,\n"
+	"      \"mR_en\": 1, \"mG_en\": 1, \"mB_en\": 1,\n"
+	"      \"mV\": 1.0, \"mXOfs\": 0, \"mYOfs\": 0, \"mMatrix\": 3, \"mSigma\": 0.0,\n"
+	"      \"mCompare\": 1, \"mSeed\": 0, \"mVarStep\": 0, \"mGradSize\": 8,\n"
+	"      \"mGradA\": 0.5, \"mGradB\": 0.5, \"mGradC\": 50.0\n"
+	"    }\n"
+	"  }";
+static const char *kBuiltinStackMonoRiemersma =
+	"{\n"
+	"    \"Item[0]\": {\n"
+	"      \"Name\": \"MonoDither\", \"Type\": 15, \"mEnabled\": 1,\n"
+	"      \"mR_en\": 1, \"mG_en\": 1, \"mB_en\": 1,\n"
+	"      \"mFamily\": 8, \"mSeed\": 0, \"mV\": 1.0, \"mInvert\": 0,\n"
+	"      \"mMaskMode\": 0, \"mGamma\": 1, \"mRiemCurve\": 0, \"mRiemOrig\": 0\n"
+	"    }\n"
+	"  }";
+
+static const char *gBuiltinPresets[][4] = {
+	{ "ZX Spectrum default", "0", "ZXSpectrum", "{}" },
+	{ "ZX 3x64", "1", "ZX3x64", "{}" },
+	{ "C64 HiRes", "3", "C64Hires", "{}" },
+	{ "ZX Ordered Bayer 8x8", "0", "ZXSpectrum", kBuiltinStackOrderedBayer8 },
+	{ "ZX Mono Riemersma", "0", "ZXSpectrum", kBuiltinStackMonoRiemersma },
 };
 
 static void presets_ensure_builtin()
@@ -1060,8 +1082,8 @@ static void presets_ensure_builtin()
 			"  },\n"
 			"  \"Config\": { \"gDeviceId\": %s },\n"
 			"  \"Device\": { \"Name\": \"%s\" },\n"
-			"  \"Stack\": {}\n"
-			"}\n", gBuiltinPresets[i][1], gBuiltinPresets[i][2]);
+			"  \"Stack\": %s\n"
+			"}\n", gBuiltinPresets[i][1], gBuiltinPresets[i][2], gBuiltinPresets[i][3]);
 		fclose(f);
 	}
 }
