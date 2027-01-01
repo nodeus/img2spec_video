@@ -53,6 +53,90 @@ static void ensure_spec_pal_tables()
 	gSpecPalReadyVersion = gPaletteVersion;
 }
 
+// Exact nearest-color acceleration for larger palette ranges (ZX3x64):
+// a 16x16x16 grid over RGB stores, per cell, every palette entry that can be
+// the true nearest for some point in the cell (conservative bound via the
+// triangle inequality, so the result and tie-break stay bit-identical).
+struct SpecLutTable
+{
+	unsigned int version;
+	int first, count;
+	std::vector<unsigned int> off;
+	std::vector<unsigned char> cand;
+	SpecLutTable() : version(0xFFFFFFFFu), first(-1), count(-1) {}
+};
+static thread_local SpecLutTable s_specLuts[8];
+
+static void spec_build_lut(SpecLutTable &t, int first, int count)
+{
+	int end = first + count;
+	if (end > 208) end = 208;
+	const int kCells = 16 * 16 * 16;
+	t.version = gPaletteVersion;
+	t.first = first;
+	t.count = count;
+	t.off.resize(kCells + 1);
+	t.cand.clear();
+	t.cand.reserve(kCells * 4);
+	for (int rb = 0; rb < 16; rb++)
+		for (int gb = 0; gb < 16; gb++)
+			for (int bb = 0; bb < 16; bb++)
+			{
+				int cr = (rb << 4) + 8, cg = (gb << 4) + 8, cb = (bb << 4) + 8;
+				int d0sq = 0x7fffffff;
+				for (int i = first; i < end; i++)
+				{
+					int dr = cr - gSpecPalR[i];
+					int dg = cg - gSpecPalG[i];
+					int db = cb - gSpecPalB[i];
+					int d = dr * dr + dg * dg + db * db;
+					if (d < d0sq) d0sq = d;
+				}
+				int d0 = (int)sqrt((double)d0sq);
+				while ((d0 + 1) * (d0 + 1) <= d0sq) d0++;
+				while (d0 * d0 > d0sq) d0--;
+				// Cell half-diagonal R = sqrt(3)*8 < 14, so 2R < 28; add 1 for
+				// the floor on sqrt(d0sq) and keep a small safety margin.
+				int lim = d0 + 29;
+				int limSq = lim * lim;
+				int cell = (rb << 8) | (gb << 4) | bb;
+				t.off[cell] = (unsigned int)t.cand.size();
+				for (int i = first; i < end; i++)
+				{
+					int dr = cr - gSpecPalR[i];
+					int dg = cg - gSpecPalG[i];
+					int db = cb - gSpecPalB[i];
+					int d = dr * dr + dg * dg + db * db;
+					if (d <= limSq)
+						t.cand.push_back((unsigned char)i);
+				}
+			}
+	t.off[kCells] = (unsigned int)t.cand.size();
+}
+
+static SpecLutTable &spec_get_lut(int first, int count)
+{
+	static thread_local unsigned int s_lutClock = 0;
+	for (int k = 0; k < 8; k++)
+	{
+		SpecLutTable &t = s_specLuts[k];
+		if (t.version == gPaletteVersion && t.first == first && t.count == count && !t.off.empty())
+			return t;
+	}
+	for (int k = 0; k < 8; k++)
+	{
+		SpecLutTable &t = s_specLuts[k];
+		if (t.off.empty() || t.version != gPaletteVersion)
+		{
+			spec_build_lut(t, first, count);
+			return t;
+		}
+	}
+	SpecLutTable &t = s_specLuts[(s_lutClock++) & 7];
+	spec_build_lut(t, first, count);
+	return t;
+}
+
 class ZXSpectrumDevice : public Device
 {
 public:
@@ -124,6 +208,28 @@ public:
 				return s_cache[slot].idx;
 			int bestkey2 = 0x7fffffff;
 			int start2 = first;
+			int range = end - first;
+			if (range >= 32)
+			{
+				// Large range (ZX3x64): scan only cell candidates (exact).
+				SpecLutTable &t = spec_get_lut(first, range);
+				unsigned int bin = ((unsigned)(r >> 4) << 8) | ((unsigned)(g >> 4) << 4) | (unsigned)(b >> 4);
+				unsigned int s = t.off[bin], e = t.off[bin + 1];
+				for (unsigned int k = s; k < e; k++)
+				{
+					int i = t.cand[k];
+					int dr = r - gSpecPalR[i];
+					int dg = g - gSpecPalG[i];
+					int db = b - gSpecPalB[i];
+					int dist = dr * dr + dg * dg + db * db;
+					int kk = (dist << 8) | i;
+					if (kk < bestkey2) bestkey2 = kk;
+				}
+				int result = bestkey2 & 255;
+				s_cache[slot].key = key;
+				s_cache[slot].idx = result;
+				return result;
+			}
 #ifdef IMG2SPEC_SSE2_PALETTE
 			if (end - start2 >= 8)
 			{
