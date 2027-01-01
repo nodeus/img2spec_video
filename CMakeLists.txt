@@ -73,6 +73,7 @@ set(SOURCES
         src/custom_palette.h
         src/batch_cli.h
         src/ui_chrome.h
+        src/modifier_ui.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
