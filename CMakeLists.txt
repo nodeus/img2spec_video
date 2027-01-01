@@ -154,7 +154,8 @@ endif ()
 
 add_executable(img2spec_video WIN32 ${SOURCES})
 target_compile_definitions(img2spec_video PRIVATE
-        VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+        VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}"
+        PACKAGE_VERSION="${PROJECT_VERSION}")
 set_target_properties(img2spec_video PROPERTIES OUTPUT_NAME "img2spec_video")
 # See LIBDITHER_SOURCES above: vendored C code requires C11.
 set_target_properties(img2spec_video PROPERTIES C_STANDARD 11)
