@@ -51,6 +51,9 @@ Still, if you find it useful, great!
 #include <string>
 #include <vector>
 #include <filesystem>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
 #include <SDL.h>
 #include <SDL_syswm.h>
 #include <SDL_opengl.h>
@@ -326,6 +329,7 @@ Uint32 gKeyframesSidecarLastChange = 0;  // SDL_GetTicks() of the last mark
 
 int gPipeWidth = 0;   // --width for --pipe mode
 int gPipeHeight = 0;  // --height for --pipe mode
+int gPipeWorkers = 1; // --pipe-workers N (P2 multithreaded pipe)
 char gPipeKeysPath[MAX_PATH] = "";  // --keys for --pipe mode
 char gPipeDumpScrDir[MAX_PATH] = "";  // --dump-scr dir for --pipe mode
 char gPipeDumpPngDir[MAX_PATH] = "";  // --dump-png dir for --pipe mode
@@ -346,7 +350,7 @@ float gHistogramG[256];
 float gHistogramB[256];
 
 // Cached histograms (2.5): recomputed once per processed image, not every frame
-bool gHistCacheValid = false;
+thread_local bool gHistCacheValid = false;
 float gHistCacheOrigR[256], gHistCacheOrigG[256], gHistCacheOrigB[256];
 float gHistCacheProcR[256], gHistCacheProcG[256], gHistCacheProcB[256];
 float gHistCacheSpecR[256], gHistCacheSpecG[256], gHistCacheSpecB[256];
@@ -1600,6 +1604,166 @@ static void pipe_dump_frame(int frame)
 	}
 }
 
+// ---------- Multithreaded --pipe workers (P2) ----------
+// Each worker thread owns a ProcContext with its own Device, modifier stack
+// and frame buffers (all processing globals are thread_local via gProcCtx).
+struct PipeWorkerSlot
+{
+	std::mutex m;
+	std::condition_variable cv;
+	std::thread th;
+	std::vector<unsigned char> in;
+	std::vector<unsigned char> out;
+	bool job = false;
+	bool done = false;
+	bool stop = false;
+	bool pending = false;
+};
+
+static std::string make_processing_snapshot()
+{
+	build_applystack();
+	JSON_Value *v = json_value_init_object();
+	if (!v) return std::string();
+	serialize_snapshot_to_json(json_value_get_object(v));
+	char *s = json_serialize_to_string(v);
+	std::string out = s ? s : "";
+	if (s) json_free_serialized_string(s);
+	json_value_free(v);
+	return out;
+}
+
+static int run_pipe_workers(int workers, int dw, int dh, int sw, int sh, int dpixels, int spixels)
+{
+	std::string snapshot = make_processing_snapshot();
+	ensure_spec_pal_tables();
+	std::vector<PipeWorkerSlot*> slots((size_t)workers);
+	for (int wi = 0; wi < workers; wi++)
+	{
+		PipeWorkerSlot *sl = new PipeWorkerSlot();
+		slots[(size_t)wi] = sl;
+		sl->out.resize((size_t)dpixels * 4);
+		sl->th = std::thread([sl, snapshot, dw, dh, sw, sh, dpixels, spixels]()
+		{
+			ProcContext *ctx = new ProcContext();
+			gProcCtx = ctx;
+			JSON_Value *rv = json_parse_string(snapshot.c_str());
+			if (rv)
+			{
+				JSON_Object *ro = json_value_get_object(rv);
+				if (ro) deserialize_snapshot_from_json(ro);
+				json_value_free(rv);
+			}
+			build_applystack();
+			ctx->dirty = 0;
+			ctx->dirtyPic = 0;
+			unsigned int *srcBuf = 0;
+			int srcCap = 0;
+			for (;;)
+			{
+				std::unique_lock<std::mutex> lk(sl->m);
+				sl->cv.wait(lk, [&] { return sl->job || sl->stop; });
+				if (sl->stop && !sl->job) break;
+				lk.unlock();
+				if ((int)sl->in.size() == spixels * 3 && ctx->device)
+				{
+					ctx->sourceImageX = sw;
+					ctx->sourceImageY = sh;
+					if (srcCap < spixels)
+					{
+						free(srcBuf);
+						srcBuf = (unsigned int *)malloc((size_t)spixels * 4);
+						srcCap = spixels;
+					}
+					ctx->sourceImageData = srcBuf;
+					if (srcBuf)
+						core::rgb24_to_word(spixels, sl->in.data(), srcBuf);
+					if (sw == dw && sh == dh && srcBuf)
+						memcpy(ctx->bitmapOrig, srcBuf, (size_t)dpixels * 4);
+					else
+					{
+						for (int y = 0; y < dh; y++)
+							for (int x = 0; x < dw; x++)
+							{
+								unsigned int pix = 0xff000000;
+								if (srcBuf && x < sw && y < sh)
+									pix = srcBuf[y * sw + x];
+								ctx->bitmapOrig[y * dw + x] = pix;
+							}
+					}
+					ctx->dirty = 1;
+					ctx->dirtyPic = 1;
+					process_image();
+					ctx->device->filter();
+					core::words_to_rgba_bytes(dpixels, ctx->bitmapSpec, sl->out.data());
+				}
+				lk.lock();
+				sl->in.clear();
+				sl->job = false;
+				sl->done = true;
+				sl->cv.notify_all();
+			}
+			clear_modifiers();
+			if (ctx->device) { delete ctx->device; ctx->device = 0; }
+			free(srcBuf);
+			gProcCtx = 0;
+			delete ctx;
+		});
+	}
+
+	std::vector<unsigned char> readBuf((size_t)spixels * 3);
+	int frame = 0, nextFlush = 0;
+	while (fread(readBuf.data(), 1, (size_t)spixels * 3, stdin) == (size_t)(spixels * 3))
+	{
+		PipeWorkerSlot *sl = slots[(size_t)(frame % workers)];
+		{
+			std::unique_lock<std::mutex> lk(sl->m);
+			sl->cv.wait(lk, [&] { return !sl->pending || sl->done; });
+			if (sl->pending && sl->done)
+			{
+				fwrite(sl->out.data(), 1, (size_t)dpixels * 4, stdout);
+				sl->pending = false;
+				sl->done = false;
+				nextFlush++;
+			}
+			sl->in.assign(readBuf.begin(), readBuf.end());
+			sl->job = true;
+			sl->done = false;
+			sl->pending = true;
+		}
+		sl->cv.notify_one();
+		frame++;
+	}
+	while (nextFlush < frame)
+	{
+		PipeWorkerSlot *sl = slots[(size_t)(nextFlush % workers)];
+		{
+			std::unique_lock<std::mutex> lk(sl->m);
+			sl->cv.wait(lk, [&] { return !sl->pending || sl->done; });
+			if (sl->pending && sl->done)
+			{
+				fwrite(sl->out.data(), 1, (size_t)dpixels * 4, stdout);
+				sl->pending = false;
+				sl->done = false;
+			}
+		}
+		nextFlush++;
+	}
+	fflush(stdout);
+	for (int wi = 0; wi < workers; wi++)
+	{
+		PipeWorkerSlot *sl = slots[(size_t)wi];
+		{
+			std::lock_guard<std::mutex> lk(sl->m);
+			sl->stop = true;
+		}
+		sl->cv.notify_one();
+		sl->th.join();
+		delete sl;
+	}
+	return frame;
+}
+
 void pipe_loop()
 {
 	int dw = gDevice->mXRes;
@@ -1637,6 +1801,17 @@ void pipe_loop()
 	int sw = gPipeWidth > 0 ? gPipeWidth : dw;
 	int sh = gPipeHeight > 0 ? gPipeHeight : dh;
 	int spixels = sw * sh;
+
+	// Multithreaded path (P2): disabled for keyframe switching and frame dumps,
+	// which need the serial main-context path.
+	int workers = gPipeWorkers;
+	if (workers > 64) workers = 64;
+	if (workers > 1 && !hasKeys && !gPipeDumpScrDir[0] && !gPipeDumpPngDir[0])
+	{
+		int n = run_pipe_workers(workers, dw, dh, sw, sh, dpixels, spixels);
+		fprintf(stderr, "DIAG: pipe_loop() workers=%d processed %d frames\n", workers, n);
+		return;
+	}
 
 	unsigned char *buf = new unsigned char[spixels * 3];
 	unsigned char *frame_out = new unsigned char[dpixels * 4];
@@ -1968,6 +2143,7 @@ int main(int aParamc, char**aParams)
 			printf("  -p <file>   save PNG\n  -h <file>   save C header\n  -i <file>   save assembler include\n  -s <file>   save raw device dump\n");
 			printf("Video/pipe mode:\n");
 			printf("  --pipe --width W --height H   process raw RGB24 frames from stdin -> RGBA stdout\n");
+			printf("  --pipe-workers N              parallel frame workers for --pipe (default 1)\n");
 			printf("  --keys <file>                 keyframes JSON for per-frame switching\n");
 			printf("  --interpolate                 interpolate modifier params between keyframes\n");
 			printf("  --dump-scr <dir>              save each processed frame as raw dump\n");
@@ -2004,6 +2180,7 @@ int main(int aParamc, char**aParams)
 	pipe_mode = opts.pipe_mode ? 1 : 0;
 	gPipeWidth = opts.pipe_width;
 	gPipeHeight = opts.pipe_height;
+	gPipeWorkers = (opts.pipe_workers > 0) ? opts.pipe_workers : 1;
 	if (!opts.keys_path.empty())
 		_snprintf(gPipeKeysPath, sizeof(gPipeKeysPath), "%s", opts.keys_path.c_str());
 	if (!opts.dump_scr_dir.empty())

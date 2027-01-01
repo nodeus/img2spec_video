@@ -10,7 +10,12 @@
 #endif
 
 /* Local xorshift32 state; default seed keeps unseeded callers deterministic. */
-static uint32_t g_dither_rng_state = 1u;
+#if defined(_MSC_VER)
+#define DITHER_TLS __declspec(thread)
+#else
+#define DITHER_TLS _Thread_local
+#endif
+static DITHER_TLS uint32_t g_dither_rng_state = 1u;
 
 MODULE_API void dither_rng_seed(uint32_t seed) {
     g_dither_rng_state = seed ? seed : 1u;

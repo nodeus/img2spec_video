@@ -24,6 +24,8 @@ namespace core
 						opts.pipe_width = atoi(argv[++i]);
 					else if (strcmp(name, "height") == 0 && i + 1 < argc)
 						opts.pipe_height = atoi(argv[++i]);
+					else if (strcmp(name, "pipe-workers") == 0 && i + 1 < argc)
+						opts.pipe_workers = atoi(argv[++i]);
 					else if (strcmp(name, "keys") == 0 && i + 1 < argc)
 						opts.keys_path = argv[++i];
 					else if (strcmp(name, "dump-scr") == 0 && i + 1 < argc)

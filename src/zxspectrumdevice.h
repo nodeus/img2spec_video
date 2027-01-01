@@ -114,7 +114,7 @@ public:
 		// are bit-identical to the scan below (including index tie-break).
 		{
 			struct SpecCacheEntry { uint64_t key; int idx; };
-			static SpecCacheEntry s_cache[8192];
+			static thread_local SpecCacheEntry s_cache[8192];
 			uint64_t key = ((uint64_t)(unsigned)first << 56) |
 				((uint64_t)(unsigned)count << 40) |
 				(uint64_t)((unsigned)r << 16 | (unsigned)g << 8 | (unsigned)b);
