@@ -217,8 +217,13 @@ jobs:
               target = Path("tests") / name
               base = json.loads(target.read_text(encoding="utf-8"))
               for plat in ("linux", "darwin"):
-                  p = Path("baseline-artifacts") / f"baselines-{plat}" / "tests" / name
-                  if not p.exists():
+                  candidates = [
+                      Path("baseline-artifacts") / f"baselines-{plat}" / "tests" / name,
+                      Path("baseline-artifacts") / f"baselines-{plat}" / name,
+                  ]
+                  p = next((c for c in candidates if c.exists()), None)
+                  if p is None:
+                      print(f"missing baseline artifact for {plat}: {name}")
                       continue
                   data = json.loads(p.read_text(encoding="utf-8"))
                   if plat in data.get("baselines", {}):

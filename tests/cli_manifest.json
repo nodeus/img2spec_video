@@ -18,6 +18,24 @@
         "bytes": 6912,
         "sha256": "b054f3e0f31e87523512581ff0fee9a7155d9589a483733dfe119cb4a6cbf41d"
       }
+    },
+    "linux": {
+      "png": {
+        "bytes": 2759,
+        "sha256": "d1567d1b0a016c3186f5d48ffe5b9888700462fd2e7dfda381780e8573cc1042"
+      },
+      "h": {
+        "bytes": 27865,
+        "sha256": "e601034309834152f8f95df36e087d9668375bc11d8506c63ec952d2a1cd442c"
+      },
+      "inc": {
+        "bytes": 59138,
+        "sha256": "aa49cca386c432cf69b29d95bc6e26e4650d2227a74618270a146c2591c99dce"
+      },
+      "scr": {
+        "bytes": 6912,
+        "sha256": "b054f3e0f31e87523512581ff0fee9a7155d9589a483733dfe119cb4a6cbf41d"
+      }
     }
   }
 }

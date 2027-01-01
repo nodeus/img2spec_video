@@ -45,8 +45,11 @@ workflow, разбиение остальных панелей `main.cpp`, по�
 - [~] **Baseline-манифесты `linux`/`darwin`**: в `release.yml` добавлена
       авто-запись (`setup-linux/macOS` тесты `--update` -> артефакты
       `baselines-linux`/`baselines-darwin` -> job `commit-baselines` сливает
-      и пушит манифесты в `develop`). Осталось дождаться первого прогона
-      релиза/подтвердить результат; `baselines.yml` тоже доступен вручную.
+      и пушит манифесты в `develop`). `linux` baseline записан из релизного
+      прогона `v5.9.4` и влит в `tests/golden_manifest.json` /
+      `tests/cli_manifest.json`; исправлен путь к скачанным артефактам
+      (файлы лежат без префикса `tests/`). `darwin` ждёт доступного
+      macOS-раннера (job остаётся queued); `baselines.yml` доступен вручную.
 - [~] **Релизные артефакты**: Linux `.deb` добавлен
       (`packaging/linux/make_deb.sh`, шаг `Package Linux .deb` в `release.yml`,
       отдельные артефакт/ассет с sha256; зависимости `libsdl2-2.0-0`,
