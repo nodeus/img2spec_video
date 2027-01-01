@@ -61,7 +61,7 @@ Still, if you find it useful, great!
 #include "platform/platform.h"
 #include "platform/process.h"
 #include "core/cli.h"
-#include "core/convert.h"
+#include "core/convert.h"`r`n#include "core/recent_files.h"
 
 #include "parson/parson.h"
 
@@ -180,50 +180,6 @@ static Uint32 gUiStatusUntil = 0;
 static bool s_workspaceDirty = false;
 static bool s_quitRequested = false;
 
-// Recent files (MRU) persisted in <config>/recent.txt (one path per line).
-static std::vector<std::string> gRecentFiles;
-static void recent_save()
-{
-	std::string path = platform::path_join(
-		gUserConfigDir[0] ? gUserConfigDir : gStartupCwd, "recent.txt");
-	FILE *f = fopen(path.c_str(), "wb");
-	if (!f) return;
-	for (size_t i = 0; i < gRecentFiles.size(); i++)
-		fprintf(f, "%s\n", gRecentFiles[i].c_str());
-	fclose(f);
-}
-static void recent_load()
-{
-	gRecentFiles.clear();
-	std::string path = platform::path_join(
-		gUserConfigDir[0] ? gUserConfigDir : gStartupCwd, "recent.txt");
-	FILE *f = fopen(path.c_str(), "rb");
-	if (!f) return;
-	char line[2048];
-	while (fgets(line, sizeof(line), f) && gRecentFiles.size() < 10)
-	{
-		size_t len = strlen(line);
-		while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
-		if (len > 0) gRecentFiles.push_back(line);
-	}
-	fclose(f);
-}
-static void recent_add(const char *path)
-{
-	if (!path || !path[0]) return;
-	std::string p(path);
-	for (size_t i = 0; i < gRecentFiles.size(); i++)
-	{
-		if (_stricmp(gRecentFiles[i].c_str(), p.c_str()) == 0)
-		{
-			gRecentFiles.erase(gRecentFiles.begin() + i);
-			break;
-		}
-	}
-	gRecentFiles.insert(gRecentFiles.begin(), p);
-	if (gRecentFiles.size() > 10) gRecentFiles.resize(10);
-	recent_save();
-}
 static void ui_status_set(int kind, const char *fmt, ...)
 {
 	va_list args;
@@ -941,7 +897,7 @@ void loadworkspace(char *aFilename = nullptr)
 #undef READCONFIG
 				deserialize_snapshot_from_json(root);
 				history_reset();
-				recent_add(FileName);
+				core::recent::add(FileName);
 				s_workspaceDirty = false;
 				ui_status_set(1, "Workspace loaded: %s", platform::path_basename(FileName).c_str());
 				fprintf(stderr, "DIAG: loadworkspace() loaded, deviceId=%d\n", gDeviceId);
@@ -1355,7 +1311,7 @@ bool loadimg(char *aFilename = nullptr)
 		update_texture(gTextureOrig, gBitmapOrig);
 		
 		gSourceImageDate = getFileDate(gSourceImageName);
-		recent_add(gSourceImageName);
+		core::recent::add(gSourceImageName);
 		gDirty = 1;
 		gDirtyPic = 1;
 		return true;
@@ -2243,7 +2199,7 @@ int main(int aParamc, char**aParams)
 		_snprintf(gUserConfigDir, sizeof(gUserConfigDir), "%s", cfg.c_str());
 	}
 	presets_ensure_builtin();
-	recent_load();
+	core::recent::set_config_dir(gUserConfigDir[0] ? gUserConfigDir : gStartupCwd);`r`n`tcore::recent::load();
 	palette_save_defaults();
 
 	// --version / --help: no GUI or SDL needed.
@@ -2773,13 +2729,13 @@ int main(int aParamc, char**aParams)
 				if (ImGui::MenuItem("Topmost window", 0, (bool*)&gOptTopmost)) { gDirty = 1; };
 				ImGui::Separator();
 				if (ImGui::MenuItem("Load workspace")) { loadworkspace(); }
-				if (!gRecentFiles.empty() && ImGui::BeginMenu("Recent"))
+				if (!core::recent::list().empty() && ImGui::BeginMenu("Recent"))
 				{
-					for (size_t ri = 0; ri < gRecentFiles.size(); ri++)
+					for (size_t ri = 0; ri < core::recent::list().size(); ri++)
 					{
-						if (ImGui::MenuItem(gRecentFiles[ri].c_str()))
+						if (ImGui::MenuItem(core::recent::list()[ri].c_str()))
 						{
-							std::string rp = gRecentFiles[ri];
+							std::string rp = core::recent::list()[ri];
 							std::string ext = platform::path_extension_lower(rp);
 							if (ext == ".isw")
 								loadworkspace((char *)rp.c_str());
@@ -2791,7 +2747,7 @@ int main(int aParamc, char**aParams)
 						}
 					}
 					ImGui::Separator();
-					if (ImGui::MenuItem("Clear recent")) { gRecentFiles.clear(); recent_save(); }
+					if (ImGui::MenuItem("Clear recent")) { core::recent::clear(); }
 					ImGui::EndMenu();
 				}
 				if (ImGui::MenuItem("Recover autosave"))
