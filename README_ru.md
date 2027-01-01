@@ -8,7 +8,7 @@ GUI-утилита для конвертации изображений в фо�
 
 | Главное окно | Ключевые кадры | Экспорт |
 |-------------|---------------|---------|
-| ![Главное](img/main-window.png) | ![Ключевые кадры](img/keyframes-ui.png) | ![Экспорт](img/export-window.png) |
+| ![Главное](img/img2spec-improved-main-window.png) | ![Ключевые кадры](img/img2spec-improved-keyframes.png) | ![Экспорт](img/img2spec-improved-export.png) |
 
 ---
 
