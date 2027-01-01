@@ -73,5 +73,7 @@ uploads `golden_manifest.json` / `cli_manifest.json` as
 
 * macOS bundle signing/notarization is not implemented; binaries are plain
   archives.
-* Linux packages assume system SDL2/GTK3; no AppImage/deb yet.
+* Linux packages assume system SDL2/GTK3. `release.yml` additionally builds a
+  Debian package with `packaging/linux/make_deb.sh` (`img2spec_video-<ver>-linux-<arch>.deb`,
+  depends on `libsdl2-2.0-0`, `libgtk-3-0`, `libgl1`); AppImage is not provided.
 * Tagging the release and pushing it (`v5.9.0`) is left to the maintainer.

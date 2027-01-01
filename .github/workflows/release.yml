@@ -136,6 +136,16 @@ jobs:
           echo "ASSET=$asset" >> "$GITHUB_ENV"
           echo "ASSET_SHA=$asset.sha256" >> "$GITHUB_ENV"
 
+      - name: Package Linux .deb
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x packaging/linux/make_deb.sh
+          deb="img2spec_video-${{ steps.ver.outputs.short }}-linux-$(dpkg --print-architecture).deb"
+          packaging/linux/make_deb.sh build/img2spec_video "${{ steps.ver.outputs.full }}" "$deb"
+          sha256sum "$deb" > "$deb.sha256"
+          echo "ASSET_DEB=$deb" >> "$GITHUB_ENV"
+          echo "ASSET_DEB_SHA=$deb.sha256" >> "$GITHUB_ENV"
+
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -154,6 +164,15 @@ jobs:
             ${{ env.ASSET }}
             ${{ env.ASSET_SHA }}
 
+      - name: Upload Linux deb artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET_DEB }}
+          path: |
+            ${{ env.ASSET_DEB }}
+            ${{ env.ASSET_DEB_SHA }}
+
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -162,6 +181,14 @@ jobs:
             ${{ env.ASSET }}
             ${{ env.ASSET_SHA }}
           generate_release_notes: true
+
+      - name: Attach Linux deb to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Linux'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.ASSET_DEB }}
+            ${{ env.ASSET_DEB_SHA }}
 
   commit-baselines:
     name: Commit linux/darwin baselines

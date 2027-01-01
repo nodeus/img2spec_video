@@ -39,9 +39,12 @@ ZX3x64 lookup, platform-артефакты P3, разбиение остальн
       `baselines-linux`/`baselines-darwin` -> job `commit-baselines` сливает
       и пушит манифесты в `develop`). Осталось дождаться первого прогона
       релиза/подтвердить результат; `baselines.yml` тоже доступен вручную.
-- [ ] **Релизные артефакты**: macOS `.app` bundle + universal
-      (`arm64`/`x86_64`) + codesign/notarization; Linux self-contained
-      (AppImage или `.deb`).
+- [~] **Релизные артефакты**: Linux `.deb` добавлен
+      (`packaging/linux/make_deb.sh`, шаг `Package Linux .deb` в `release.yml`,
+      отдельные артефакт/ассет с sha256; зависимости `libsdl2-2.0-0`,
+      `libgtk-3-0`, `libgl1`). macOS `.app` bundle + universal
+      (`arm64`/`x86_64`) + codesign/notarization — блокер: нет macOS-раннера
+      с сертификатами/нотаризацией в этой сессии; AppImage не делался.
 - [ ] Проверить release workflow на теге и при необходимости ужесточить
       (matrix smoke, подпись/контрольные суммы).
 
