@@ -142,6 +142,11 @@ python tests/test_cli.py --exe path/to/img2spec_video --update
 Review the manifest diff before committing. If a baseline changes because of an
 intentional compatibility-affecting change, call it out in the commit/PR.
 
+A manual GitHub Actions workflow **Record baselines**
+(`.github/workflows/baselines.yml`) can run `--update` on Linux and macOS and
+upload the resulting manifests as `baselines-linux` / `baselines-darwin`
+artifacts for review.
+
 ## Determinism note
 
 `zx_dithers.isw` keeps `MonoDither.mNoise = 0`. In v5.9 the vendored libdither
