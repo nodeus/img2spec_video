@@ -3362,6 +3362,21 @@ int main(int aParamc, char**aParams)
 							snprintf(lbl, sizeof(lbl), "#%d  frame %d  mods=%d%s%s##kf%d", i, gKeyframes[i].frame, modCount,
 								(gKeyframes[i].frame == gVideoCurrentFrame) ? "  (current)" : "",
 								(gKeyframes[i].frame == gVideoCurrentFrame && liveDiffers) ? " *" : "", i);
+							if (gKeyThumbLoader.running() && gKeyThumbW > 0 && gKeyThumbH > 0)
+							{
+								KeyThumbEntry *thumb = keyframe_thumb_for(gKeyframes[i].frame, true);
+								if (thumb && thumb->state == 2 && thumb->tex)
+								{
+									ImGui::Image((ImTextureID)thumb->tex, ImVec2((float)gKeyThumbW, (float)gKeyThumbH));
+									if (ImGui::IsItemHovered())
+										ImGui::SetTooltip("Source frame %d", gKeyframes[i].frame);
+								}
+								else
+								{
+									ImGui::Dummy(ImVec2((float)gKeyThumbW, (float)gKeyThumbH));
+								}
+								ImGui::SameLine();
+							}
 							if (ImGui::Selectable(lbl, gKeyframes[i].frame == gVideoCurrentFrame, 0, ImVec2(0, 0)))
 								gVideoPendingFrame = gKeyframes[i].frame;
 						}
@@ -4315,6 +4330,7 @@ int main(int aParamc, char**aParams)
 		}
 
 		preview_async_poll();
+		keyframe_thumbs_poll();
 
 		// Debounced keyframe sidecar write: flush ~500ms after the last change (2.3)
 		if (gKeyframesSidecarDirty && SDL_GetTicks() - gKeyframesSidecarLastChange >= 500)
@@ -4436,6 +4452,7 @@ int main(int aParamc, char**aParams)
     keyframe_flush_sidecar();
     gFrameLoader.stop();
     preview_async_stop();
+    keyframe_thumbs_clear();
 
     if (uiSmoke)
     {

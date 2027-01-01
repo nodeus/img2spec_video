@@ -55,6 +55,7 @@ PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 - **Preview modes**: `All | Original | Modified | Result | A/B` (A/B = draggable split between Original and Result), persisted in workspace.
 - **Dither galleries** with live thumbnails: Ordered (43), Error Diffusion (19), Mono Dither (11 families); click a thumbnail to pick, parametric ordered entries follow current Variable/Gradient settings.
 - **Palette editor** window: edit device palette colors, export/import palette JSON, reset defaults (invalidates palette tables and dither caches).
+- **Keyframe thumbnails** (async source-frame mini previews in the Keyframes list)
 - **Cell inspector** window + zoomed tooltips (cell/pixel, Result/Modified/Original RGB, ZX attribute/ink/paper/bright/flash); hover tracking also on main previews.
 - **Themes** Classic/Dark/Light and **UI scale** 0.75–2.0x (HiDPI) in Options.
 - Per-user configuration directory (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): presets, autosave, `imgui.ini`, crash log.
