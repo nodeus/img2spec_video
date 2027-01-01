@@ -3,7 +3,7 @@
 // Requires: imgui.h, stdio.h, and `gDirty` (declared extern here, defined in main.cpp).
 #pragma once
 
-extern int gDirty;
+// gDirty is defined via the processing context macro in main.cpp.
 
 static int complexsliderfloat(char *aName, float *aValue, float aX0, float aX1, float aReset, float aNudge)
 {
