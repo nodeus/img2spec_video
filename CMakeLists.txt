@@ -1,5 +1,5 @@
-﻿cmake_minimum_required(VERSION 3.7)
-project(Img2Spec VERSION 5.9.2 LANGUAGES C CXX)
+cmake_minimum_required(VERSION 3.7)
+project(Img2Spec VERSION 5.9.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -1,4 +1,4 @@
-# Image Spectrumizer 5.9.2
+# Image Spectrumizer 5.9.3
 
 ![Screenshot](img2spec2.jpg)
 
