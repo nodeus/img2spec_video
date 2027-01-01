@@ -32,12 +32,6 @@ Still, if you find it useful, great!
 #endif
 
 #include <string.h>
-#ifdef _WIN32
-#include <io.h>
-#include <fcntl.h>
-#else
-#include <sys/stat.h>
-#endif
 #include "platform/common.h"
 
 #include "imgui.h"
@@ -369,7 +363,6 @@ void update_texture(GLuint aTexture, unsigned int *aBitmap)
 	if (!gGlTextureReady || std::this_thread::get_id() != gMainThreadId)
 		return;
 	glBindTexture(GL_TEXTURE_2D, aTexture);
-	//glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLvoid*)aBitmap);
 	glTexSubImage2D(
 		GL_TEXTURE_2D,			// target
 		0,						// level
@@ -981,7 +974,10 @@ int main(int aParamc, char**aParams)
 	SDL_SysWMinfo wminfo;
 
 	gMainThreadId = std::this_thread::get_id();
-	GetCurrentDirectoryA(MAX_PATH, gStartupCwd);
+	{
+		std::string cwd = platform::get_cwd();
+		_snprintf(gStartupCwd, sizeof(gStartupCwd), "%s", cwd.c_str());
+	}
 	{
 		std::string cfg = platform::user_config_dir();
 		_snprintf(gUserConfigDir, sizeof(gUserConfigDir), "%s", cfg.c_str());

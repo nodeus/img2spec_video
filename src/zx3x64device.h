@@ -208,46 +208,6 @@ public:
 			gBitmapSpec[i] = gSpeccyPalette[gBitmapSpec[i]] | 0xff000000;
 		}
 
-#if 0
-		for (i = 0; i < gDevice->mYRes; i++)
-		{
-			for (j = 0; j < gDevice->mXRes; j++)
-			{
-				int bm = ((gSpectrumBitmap[SPEC_Y(i) * (gDevice->mXRes / 8) + j / 8] >> (7 - (j & 7))) & 1);
-
-				int ax = j / 8;
-				int ay = i / 8;
-
-				int a1 = gSpectrumAttributes[ay * (gDevice->mXRes / 8) + ax];
-				int a2 = gSpectrumAttributes[ay * (gDevice->mXRes / 8) + ax + (gDevice->mXRes / 8) * (gDevice->mYRes / 8)];
-
-				int c1ink = gSpeccyPalette[((a1 >> 0) & 7) | ((a1 & 64) ? 8 : 0)];
-				int c1pap = gSpeccyPalette[((a1 >> 3) & 7) | ((a1 & 64) ? 8 : 0)];
-
-				int c2ink = gSpeccyPalette[((a2 >> 0) & 7) | ((a2 & 64) ? 8 : 0)];
-				int c2pap = gSpeccyPalette[((a2 >> 3) & 7) | ((a2 & 64) ? 8 : 0)];
-
-				int c1 = bm ? c1ink : c1pap;
-				int c2 = bm ? c2ink : c2pap;
-
-				int c = mix(c1, c2) | 0xff000000;
-
-				int ref = gBitmapSpec[i * gDevice->mXRes + j];
-
-				if (a1 & 128 || a2 & 128)
-				{
-					c = c;
-				}
-
-				if (ref != c)
-				{
-					c = c;
-				}
-
-				gBitmapSpec[i * gDevice->mXRes + j] = c | 0xff000000;
-			}
-		}
-#endif
 	}
 
 	virtual void savescr(FILE * f)
