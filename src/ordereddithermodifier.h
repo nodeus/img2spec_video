@@ -193,6 +193,8 @@ public:
 		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, mPalVersion, gDevice, mCompare);
 
 		OrderedDitherMatrix *m = LD_GetOrdered(mMatrix, mVarStep, mGradSize, mGradA, mGradB, mGradC);
+		if (!m)
+			return;
 		OrderedDitherMatrix *s = LD_ShiftOrdered(m, mXOfs, mYOfs);
 		ordered_dither_color(mImg, mPal, s ? s : m, mOut);
 		if (s) OrderedDitherMatrix_free(s);

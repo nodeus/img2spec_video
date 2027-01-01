@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.9.7 — Crash fix for keyframe navigation (degenerate ordered matrices)
+
+### Fixes
+- **Crash on keyframe navigation**: key frame snapshots with `OrderedDither` (or `MonoDither` ordered family) set to Interleaved Gradient and degenerate parameters (`A=0`, `B=0`) make libdither's `get_interleaved_gradient_noise()` return `NULL`. `LD_GetOrdered()` now falls back to Bayer 8x8 for a `NULL` matrix, `LD_ShiftOrdered()` handles `NULL`, and both modifier `process()` paths guard against `NULL`.
+- **Regression test**: new `ordered_selftest` (`--ordered-selftest`, CTest) exercises degenerate gradient parameters through `OrderedDither` and `MonoDither` (16 CTest tests total).
+
+### Docs
+- Version bump to 5.9.7; `docs/release-notes-5.9.7.md`; `docs/README.md` / `m0`–`m6` notes and `tests/README.md` updated.
+
 ## 5.9.6 — Attribute/Bitmap refresh and video audio playback
 
 ### Fixes
