@@ -2,6 +2,8 @@
 
 > Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
 
+> Актуальная версия проекта — **5.9.6** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.6.md`); этот документ остаётся историческим описанием этапа.
+
 M2 targets the primary use case — working with video, tuning modifiers per
 keyframe and exporting. The GUI preview no longer spawns a synchronous ffmpeg
 process per frame, keyframe lookups/loading are deterministic for arbitrary

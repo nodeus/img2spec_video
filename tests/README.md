@@ -4,6 +4,10 @@ These tests are a black-box safety net around the v5.9 behaviour that must not
 change during the refactoring. They use only the Python 3 standard library and
 the built `img2spec_video` executable; no test code is linked into the product.
 
+Current suite (5.9.6): 15 CTest tests (`ui_smoke` skips with code 77 without a
+display; `video_export_e2e` and `frame_loader` skip with code 77 when ffmpeg is
+not available).
+
 ## Quick start
 
 Windows (Visual Studio generator):
