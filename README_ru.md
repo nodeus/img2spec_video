@@ -106,6 +106,7 @@ img2spec_video input.png workspace.isw -p output.png
 | `--batch-format <fmt>` | Формат batch: `png` (по умолчанию), `scr`, `h`, `inc` |
 | `--batch-recursive` | Рекурсивно обходить подкаталоги в `--batch` |
 | `--batch-stdin` | Читать JSON-строки `{"input":"...","output":"...","format":"png"}` со stdin |
+| `--version`, `--help` | Версия / краткая справка по флагам и выход (без GUI) |
 
 Расширение дампа зависит от устройства: ZX Spectrum / ZXHalfTile → `.scr`, ZX3x64 → `.3sc`
 (1 набор пикселов + 2 набора атрибутов, нестандарт), C64Hires → `.h64`, C64Multicolor → `.m64`.

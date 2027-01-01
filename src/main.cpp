@@ -74,6 +74,9 @@ Still, if you find it useful, great!
 #ifndef VERSION
 #define VERSION "5.9"
 #endif
+#ifndef PACKAGE_VERSION
+#define PACKAGE_VERSION "5.9.0"
+#endif
 
 #define SERIALIZE(x) json_object_dotset_number(root, #x, x);
 #define DESERIALIZE(x) if (json_object_dotget_value(root, #x) != NULL) x = json_object_dotget_number(root, #x);
@@ -1892,6 +1895,38 @@ int main(int aParamc, char**aParams)
 	}
 	presets_ensure_builtin();
 	recent_load();
+
+	// --version / --help: no GUI or SDL needed.
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (!aParams[ai]) continue;
+		if (strcmp(aParams[ai], "--version") == 0)
+		{
+			printf("img2spec_video %s\n", PACKAGE_VERSION);
+			return 0;
+		}
+		if (strcmp(aParams[ai], "--help") == 0)
+		{
+			printf("img2spec_video %s\n\n", PACKAGE_VERSION);
+			printf("Usage: img2spec_video [input image] [workspace.isw] [options]\n\n");
+			printf("One-shot export:\n");
+			printf("  -p <file>   save PNG\n  -h <file>   save C header\n  -i <file>   save assembler include\n  -s <file>   save raw device dump\n");
+			printf("Video/pipe mode:\n");
+			printf("  --pipe --width W --height H   process raw RGB24 frames from stdin -> RGBA stdout\n");
+			printf("  --keys <file>                 keyframes JSON for per-frame switching\n");
+			printf("  --interpolate                 interpolate modifier params between keyframes\n");
+			printf("  --dump-scr <dir>              save each processed frame as raw dump\n");
+			printf("  --dump-png <dir>              save each processed frame as PNG\n");
+			printf("Presets/batch:\n");
+			printf("  --preset <file>               apply preset JSON (Device + Stack snapshot)\n");
+			printf("  --batch <in-dir> <out-dir>    convert all images in folder\n");
+			printf("  --batch-format png|scr|h|inc  batch output format (default png)\n");
+			printf("  --batch-recursive             recurse into subfolders (preserves structure)\n");
+			printf("  --batch-stdin                 read JSON lines {input,output,format} from stdin\n");
+			printf("Other:\n  --version\n  --help\n");
+			return 0;
+		}
+	}
 
 #ifdef _WIN32
 	AddVectoredExceptionHandler(0, exportVectoredHandler);

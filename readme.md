@@ -110,6 +110,7 @@ img2spec_video input.png workspace.isw -p output.png
 | `--batch-format <fmt>` | Batch output format: `png` (default), `scr`, `h`, `inc` |
 | `--batch-recursive` | Recurse into subfolders during `--batch` |
 | `--batch-stdin` | Read JSON lines `{"input":"...","output":"...","format":"png"}` from stdin |
+| `--version`, `--help` | Print version / short CLI usage and exit (no GUI) |
 
 Dump extensions depend on the device: ZX Spectrum / ZXHalfTile → `.scr`, ZX3x64 → `.3sc`
 (1 pixel set + 2 attribute sets, non-standard), C64Hires → `.h64`, C64Multicolor → `.m64`.
