@@ -182,7 +182,7 @@ static void auxiliary_windows_ui()
 		{
 			int gDirtyPreOpt = gDirty;
 			gDevice->options();
-			if (gVideoMode && gKeyframesLoaded && !gKeyframeSuspendCapture
+			if (gOptKeyAutoCapture && gVideoMode && gKeyframesLoaded && !gKeyframeSuspendCapture
 				&& gDirty == 1 && gDirtyPreOpt == 0)
 			{
 				keyframe_upsert(gVideoCurrentFrame);
@@ -198,6 +198,8 @@ static void auxiliary_windows_ui()
 			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Process preview frames in a worker thread (drop-frame);\nfalls back to sync when unavailable");
 			{ bool t = gOptVideoMute; if (ImGui::Checkbox("Mute video audio", &t)) gOptVideoMute = t; }
 			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mute audio during video preview playback (export audio is unaffected)");
+			{ bool t = gOptKeyAutoCapture; if (ImGui::Checkbox("Auto keyframe on parameter change", &t)) gOptKeyAutoCapture = t; }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: changing modifier/device parameters automatically adds/updates the keyframe at the current frame.\nOff: keyframes are created/updated only with the Update key / Add key buttons.");
 			if (ImGui::Combo("UI theme", &gOptTheme, "Classic\0Dark\0Light\0"))
 				apply_ui_style();
 			if (ImGui::SliderFloat("UI scale", &gOptUiScale, 0.75f, 2.0f, "%.2fx"))
