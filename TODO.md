@@ -25,8 +25,10 @@ ZX3x64 lookup, platform-артефакты P3, разбиение остальн
       сохраняется; fallback на 1 поток при keyframes/дампах. Тест `pipe_workers`.
       Ускорение на 12 кадрах: `zx_dithers` 169→116 мс, `zx_filters` 148→95 мс
       (с учётом старта процесса).
-- [ ] **Асинхронная обработка в GUI**: тяжёлые стеки не должны ронять
-      отзывчивость превью (drop/frame-skip или worker-поток).
+- [x] **Асинхронная обработка в GUI**: worker-поток с `ProcContext`,
+      double-buffer и drop-frame по поколению; GL-текстуры обновляются только
+      в main-потоке (`gMainThreadId`); Options → Async GUI preview
+      (`Config.gOptAsyncPreview`, default on), sync-fallback при экспорте.
 
 ## P3 — платформы и релиз
 
