@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.9.2 — Post-5.9.1 polish
+
+### Improvements
+- **Presets**: builtin starter presets with modifier stacks (`ZX Ordered Bayer 8x8`, `ZX Mono Riemersma`); applying a preset in video+keyframes mode updates the current keyframe instead of live history; MonoDither tooltips (Mask apply, Invert, linear gamma)
+- **Autosave**: video mode writes `<video>.autosave.isw` next to the video (Recover autosave checks it, falls back to the global `<config>/img2spec_autosave.isw`)
+- **Performance**: exact direct-mapped palette lookup cache in `rgb_to_speccy_pal` (ZX/ZX3x64); ScalePos skips stbir when `mScale == 1` and source matches device size (any offsets)
+- **UI smoke**: `--ui-smoke` opens all dockable panels; `--ui-smoke-frames` value no longer treated as a positional file
+- **Docs**: `docs/release-notes-5.9.1.md`, `baselines.yml` manual workflow (record linux/darwin baselines as artifacts), TODO/plan statuses updated
+
 ## 5.9.1 — Post-release fixes & workflow polish
 
 ### Fixes
