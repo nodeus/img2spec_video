@@ -75,7 +75,7 @@ Still, if you find it useful, great!
 #define VERSION "5.9"
 #endif
 #ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "5.9.0"
+#define PACKAGE_VERSION "5.9.1"
 #endif
 
 #define SERIALIZE(x) json_object_dotset_number(root, #x, x);
