@@ -12,7 +12,7 @@ Originally by [Jari Komppa](https://github.com/jarikomppa/img2spec). Extended wi
 
 | Main window | Keyframes UI | Export |
 |-------------|-------------|--------|
-| ![Main](img/main-window.png) | ![Keyframes](img/keyframes-ui.png) | ![Export](img/export-window.png) |
+| ![Main](img/img2spec-improved-main-window.png) | ![Keyframes](img/img2spec-improved-keyframes.png) | ![Export](img/img2spec-improved-export.png) |
 
 ---
 
