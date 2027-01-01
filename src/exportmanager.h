@@ -353,6 +353,17 @@ void start_video_export()
 	}
 	if (gOptInterpolateKeys)
 		pipeArgs.push_back("--interpolate");
+	// Parallel frame workers for exports without keyframes/dumps (P2).
+	if (keysPath.empty() && !gOptExportDumpScr && !gOptExportDumpPng)
+	{
+		unsigned hc = std::thread::hardware_concurrency();
+		int workers = (hc > 1) ? (int)(hc > 8 ? 8 : hc) : 1;
+		if (workers > 1)
+		{
+			pipeArgs.push_back("--pipe-workers");
+			pipeArgs.push_back(std::to_string(workers));
+		}
+	}
 	if (gOptExportDumpScr)
 	{
 		pipeArgs.push_back("--dump-scr");
