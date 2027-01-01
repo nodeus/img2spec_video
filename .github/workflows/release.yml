@@ -44,7 +44,7 @@ jobs:
         run: |
           ref="${GITHUB_REF_NAME#v}"
           if [ -z "$ref" ] || [ "$ref" = "$GITHUB_REF_NAME" ]; then
-            ref="5.9.6"
+            ref="5.9.7"
           fi
           short="${ref%.*}"
           if [ "$short" = "$ref" ]; then short="$ref"; fi

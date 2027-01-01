@@ -2,7 +2,7 @@
 
 > Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
 
-> Актуальная версия проекта — **5.9.6** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.6.md`); этот документ остаётся историческим описанием этапа.
+> Актуальная версия проекта — **5.9.7** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.7.md`); этот документ остаётся историческим описанием этапа.
 
 M4 starts the UI/UX work. The vendored ImGui 1.47 WIP (2016) has been
 replaced with the current **Dear ImGui 1.93.2 WIP docking branch**, the main

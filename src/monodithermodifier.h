@@ -429,10 +429,13 @@ public:
 		{
 			int mo = mOrdMatrix < 0 || mOrdMatrix >= LD_ORDERED_COUNT ? 3 : mOrdMatrix;
 			OrderedDitherMatrix *m = LD_GetOrdered(mo, mOrdVarStep, mOrdGradSize, mOrdGradA, mOrdGradB, mOrdGradC);
-			OrderedDitherMatrix *s = LD_ShiftOrdered(m, mOrdXOfs, mOrdYOfs);
-			ordered_dither(mImg, s ? s : m, mOrdSigma, mOut);
-			if (s) OrderedDitherMatrix_free(s);
-			OrderedDitherMatrix_free(m);
+			if (m)
+			{
+				OrderedDitherMatrix *s = LD_ShiftOrdered(m, mOrdXOfs, mOrdYOfs);
+				ordered_dither(mImg, s ? s : m, mOrdSigma, mOut);
+				if (s) OrderedDitherMatrix_free(s);
+				OrderedDitherMatrix_free(m);
+			}
 			break;
 		}
 		}

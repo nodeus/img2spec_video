@@ -82,7 +82,7 @@ Still, if you find it useful, great!
 #define VERSION "5.9"
 #endif
 #ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "5.9.6"
+#define PACKAGE_VERSION "5.9.7"
 #endif
 
 #define SERIALIZE(x) json_object_dotset_number(root, #x, x);
@@ -2447,6 +2447,55 @@ int main(int aParamc, char**aParams)
 			zx->cell_inspect(999, 0, 0, ibuf, sizeof(ibuf));
 			if (!strstr(ibuf, "Hover a cell")) { fprintf(stderr, "FAIL cell: invalid cell text\n"); return 1; }
 			fprintf(stderr, "PASS cell: inspector attributes and cell_height ok\n");
+			return 0;
+		}
+	}
+
+	// Hidden ordered-dither self-test (CTest ordered_selftest): degenerate
+	// Interleaved Gradient parameters (A=0/B=0 => libdither returns NULL)
+	// must not crash OrderedDither or MonoDither.
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--ordered-selftest") == 0)
+		{
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			gDeviceId = 0;
+			int n = gDevice->mXRes * gDevice->mYRes;
+			for (int i = 0; i < n; i++) gBitmapOrig[i] = 0xff0000ffu;
+			OrderedDitherModifier *od = new OrderedDitherModifier;
+			od->mMatrix = LD_ORDERED_FIXED + 2;
+			od->mGradSize = 45;
+			od->mGradA = 0.0f;
+			od->mGradB = 0.0f;
+			od->mGradC = 52.511f;
+			od->mXOfs = 18;
+			od->mYOfs = 18;
+			od->mSigma = 0.138f;
+			od->mSeed = 3881;
+			od->mCompare = 1;
+			od->mV = 0.952f;
+			addModifier(od);
+			MonoDitherModifier *md = new MonoDitherModifier;
+			md->mFamily = 10;
+			md->mOrdMatrix = LD_ORDERED_FIXED + 2;
+			md->mOrdGradSize = 16;
+			md->mOrdGradA = 0.0f;
+			md->mOrdGradB = 0.0f;
+			md->mOrdGradC = 50.0f;
+			addModifier(md);
+			gDirty = 1;
+			gDirtyPic = 1;
+			process_image();
+			gDevice->filter();
+			if (gBitmapSpec[0] == 0)
+			{
+				fprintf(stderr, "FAIL ordered: degenerate gradient produced empty frame\n");
+				return 1;
+			}
+			clear_modifiers();
+			fprintf(stderr, "PASS ordered: degenerate gradient matrices fall back safely\n");
 			return 0;
 		}
 	}
