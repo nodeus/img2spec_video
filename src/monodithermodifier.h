@@ -187,6 +187,7 @@ public:
 		{
 			ret = common();
 			complexsliderfloat("Strength", &mV, 0, 2, 1, 0.001f);
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Dither amount: 0 = original image, 1 = full dither, 2 = double strength");
 
 			if (ImGui::Combo("##Family  ", &mFamily,
 				"Threshold\0Grid\0Pattern\0Dot Diffusion\0Dot Lippens\0"
@@ -200,6 +201,7 @@ public:
 			if (ImGui::Button(mShowGallery ? "Hide gallery##family" : "Gallery##family")) mShowGallery = !mShowGallery;
 			ImGui::Text("Family");
 			{ int tmpSeed = mSeed; if (complexsliderint("Random seed", &tmpSeed, 0, 9999, 0, 1)) { mSeed = tmpSeed; gDirty = 1; } }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Deterministic RNG seed for noise / stochastic dither families");
 			if (mShowGallery)
 			{
 				int sel = mFamily;
@@ -224,70 +226,101 @@ public:
 			{
 			case 0:
 				complexsliderint("Threshold (0-1000)", &mThreshold, 0, 1000, 500, 1);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Luminance threshold; pixels above become white (0..1000 = 0..1.0)");
 				complexsliderfloat("Noise", &mNoise, 0, 1, 0.55f, 0.001f);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Random noise amplitude added before thresholding");
 				if (ImGui::Button("Auto threshold")) { mAutoReq = 1; gDirty = 1; }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Estimate a threshold from the frame luminance");
 				break;
 			case 1:
 				complexsliderint("Grid W", &mGridW, 1, 16, 4, 1);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Grid cell width in pixels");
 				complexsliderint("Grid H", &mGridH, 1, 16, 4, 1);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Grid cell height in pixels");
 				complexsliderint("Min pixels", &mGridMin, 0, 128, 0, 1);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Minimum white pixels per cell before it is forced black");
 				{ bool t = (mGridAlt != 0); if (ImGui::Checkbox("Alt algorithm", &t)) { mGridAlt = t ? 1 : 0; gDirty = 1; } }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Use the alternate grid fill order");
 				break;
 			case 2:
 				if (ImGui::Combo("##Pattern  ", &mPattern, LD_PATTERN_COMBO)) { gDirty = 1; } ImGui::SameLine();
 				if (ImGui::Button("Reset##pattern     ")) { gDirty = 1; mPattern = 0; } ImGui::SameLine();
 				ImGui::Text("Pattern");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Threshold pattern / matrix used to dither");
 				break;
 			case 3:
 				if (ImGui::Combo("##DotDiff  ", &mDotDiff, LD_DOTDIFF_COMBO)) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Diffusion");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Error diffusion kernel for Dot Diffusion");
 				if (ImGui::Combo("##DotClass  ", &mDotClass, LD_DOTCLASS_COMBO)) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Class matrix");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Processing class matrix (order pixels are updated)");
 				break;
 			case 4:
 				if (ImGui::Combo("##Lippens  ", &mLippens, LD_LIPPENS_COMBO)) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Coefficients");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Dot-Lippens diffusion coefficient set");
 				break;
 			case 5:
 				if (ImGui::Combo("##VarType  ", &mVarType, "Ostromoukhov\0Zhou Fang\0")) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Algorithm");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Variable error diffusion coefficient table");
 				{ bool t = (mVarSerp != 0); if (ImGui::Checkbox("Serpentine", &t)) { mVarSerp = t ? 1 : 0; gDirty = 1; } }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Alternate scan direction each row");
 				break;
 			case 6:
 				complexsliderint("DBS level", &mDBS, 0, 7, 0, 1);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Direct Binary Search iterations/level");
 				ImGui::Text("Slow on large images.");
 				break;
 			case 7:
 				{ bool t = (mKallRandom != 0); if (ImGui::Checkbox("Random", &t)) { mKallRandom = t ? 1 : 0; gDirty = 1; } }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Randomize Kacker-Allebach error weights");
 				break;
 			case 8:
 				if (ImGui::Combo("##Curve  ", &mRiemCurve, LD_CURVE_COMBO)) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Curve");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tone curve applied before Riemersma dithering");
 				if (ImGui::Combo("##RiemVer  ", &mRiemOrig, "Improved\0Original Riemersma\0")) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Variant");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Improved: current implementation; Original: classic Riemersma");
 				break;
 			case 9:
 				if (ImGui::Combo("##ErrModel  ", &mErrModel, LD_ERRDIFF_COMBO)) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Kernel");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mono error diffusion kernel");
 				if (ImGui::Combo("##ErrDir  ", &mErrDir, "Left-right\0Right-left\0Serpentine L-R first\0Serpentine R-L first\0")) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Direction");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Scan direction (serpentine alternates per row)");
 				complexsliderfloat("Sigma", &mErrSigma, 0, 1, 0, 0.001f);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Error diffusion sigma (0 = standard, >0 = randomized kernel)");
 				break;
 			case 10:
 				if (ImGui::Combo("##OrdMatrix  ", &mOrdMatrix, LD_ORDERED_COMBO)) { gDirty = 1; } ImGui::SameLine();
 				ImGui::Text("Matrix");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ordered dither matrix / threshold map");
 				if (mOrdMatrix == LD_ORDERED_FIXED || mOrdMatrix == LD_ORDERED_FIXED + 1)
+				{
 					complexsliderint("Variable step", &mOrdVarStep, 0, 100, 0, 1);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Row-to-row threshold step for variable ordered dither");
+				}
 				if (mOrdMatrix == LD_ORDERED_FIXED + 2)
 				{
 					complexsliderint("Gradient size", &mOrdGradSize, 2, 64, 8, 1);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Gradient window size in pixels");
 					complexsliderfloat("Gradient A", &mOrdGradA, 0, 1, 0.5f, 0.001f);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Gradient coefficient A");
 					complexsliderfloat("Gradient B", &mOrdGradB, 0, 1, 0.5f, 0.001f);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Gradient coefficient B");
 					complexsliderfloat("Gradient C", &mOrdGradC, 0, 100, 50, 0.01f);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Gradient threshold control (C)");
 				}
 				complexsliderint("X Offset", &mOrdXOfs, 0, 32, 0, 1);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Horizontal matrix offset in pixels");
 				complexsliderint("Y Offset", &mOrdYOfs, 0, 32, 0, 1);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vertical matrix offset in pixels");
 				complexsliderfloat("Sigma", &mOrdSigma, 0, 0.2f, 0, 0.001f);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Random threshold jitter (0 = deterministic)");
 				break;
 			}
 		}
