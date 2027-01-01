@@ -56,6 +56,7 @@ set(SOURCES
         src/modifier.h
         src/imgui_utils.h
         src/videopipeline.h
+        src/export_queue.h
         src/keyframemanager.h
         src/exportmanager.h
 

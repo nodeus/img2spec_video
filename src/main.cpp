@@ -224,23 +224,7 @@ int gVideoExportOut = 0;  // last frame to export (inclusive)
 
 // Export queue (P4): jobs captured from the Export window settings, run
 // sequentially through start_video_export().
-struct ExportQueueJob
-{
-	char filename[1024];
-	int format, encoder, quality, scale, in, out;
-};
-static std::vector<ExportQueueJob> gExportQueue;
-static bool gExportQueueRunning = false;
-static void export_apply_job(const ExportQueueJob &j)
-{
-	_snprintf(gOptExportFilename, sizeof(gOptExportFilename), "%s", j.filename);
-	gOptExportFormat = j.format;
-	gOptExportEncoder = j.encoder;
-	gOptExportQuality = j.quality;
-	gOptExportScale = j.scale;
-	gVideoExportIn = j.in;
-	gVideoExportOut = j.out;
-}
+#include "export_queue.h"
 int gTimelineDragSide = 0;  // RMB-dragged export marker on timeline: 1=In, 2=Out
 
 static const char *export_format_ext()
