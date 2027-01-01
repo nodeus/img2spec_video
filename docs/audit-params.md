@@ -21,6 +21,7 @@ UI, keyframe-снимков, пресетов и workspace/JSON.
 | Curve | неинициализированные точки 3..15; вставка точки писала `points[16]` при полном массиве; `CurveValue` делил на 0 при одинаковых X; `points[left+1]` мог выйти за массив в UI | Инициализация всех 16 точек, санитизация из JSON, guard деления, исправлен индекс вставки/выбора |
 | libdither bridge | `BytePalette_new`/`CachedPalette_new` могли вернуть `NULL` | Guards в `LD_EnsurePalette` и галереях |
 | Device id | `Config.gDeviceId` вне 0..4 мог не совпадать с реальным устройством (палитра/редактор) | Кламп в `deserialize_snapshot_from_json` и `loadworkspace` |
+| CLI `--pipe-workers` | огромное N → попытка создать N потоков/слотов (bad_alloc/terminate) | Кламп 1..64 в `main()` и в `run_pipe_workers()` |
 
 ## Проверки
 - `params_selftest`: некорректные JSON-опции устройств (ZX/C64, включая
