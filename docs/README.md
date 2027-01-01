@@ -29,7 +29,4 @@ listed in `CHANGELOG.md` and the release notes below.
 
 - `../readme.md` / `../README_ru.md` — user documentation (English / Russian).
 - `../CHANGELOG.md` — full change history.
-- `../TODO.md` — current backlog and remaining items.
-- `../plan.md` — improvement plan status.
-- `../AGENTS.md` — developer/agent notes (build, layout, architecture, gotchas).
 - `../tests/README.md` — CTest suites, golden/CLI baselines, benchmarks.
