@@ -71,6 +71,8 @@ set(SOURCES
         src/preview_async.h
         src/pipe_loop.h
         src/custom_palette.h
+        src/batch_cli.h
+        src/ui_chrome.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
