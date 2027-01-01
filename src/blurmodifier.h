@@ -27,6 +27,11 @@ public:
 		DESERIALIZE(mAreaY);
 		DESERIALIZE(mNegate);
 #pragma warning(default:4244; default:4800)
+		if (mAreaX < 1) mAreaX = 1;
+		if (mAreaX > 32) mAreaX = 32;
+		if (mAreaY < 1) mAreaY = 1;
+		if (mAreaY > 32) mAreaY = 32;
+		mV = (float)LD_ClampD(mV, 0.0, 1.0);
 	}
 
 	virtual int gettype()
@@ -78,6 +83,10 @@ public:
 	virtual void process()
 	{
 		int i, j, c;
+		if (mAreaX < 1) mAreaX = 1;
+		if (mAreaX > 32) mAreaX = 32;
+		if (mAreaY < 1) mAreaY = 1;
+		if (mAreaY > 32) mAreaY = 32;
 		int pixels = gDevice->mXRes * gDevice->mYRes;
 		// Reuse pre-allocated buffer; grow only when resolution changes (2.1).
 		// Also fixes the per-frame leak of the old `new float[]` without delete[] (1.1).

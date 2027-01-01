@@ -30,6 +30,12 @@ public:
 		DESERIALIZE(mNudge);
 		DESERIALIZE(mRange);
 #pragma warning(default:4244; default:4800)
+		if (mLevels < 2) mLevels = 2;
+		if (mLevels > MAX_LEVELS) mLevels = MAX_LEVELS;
+		mV = (float)LD_ClampD(mV, 0.0, 1.0);
+		mScale = (float)LD_ClampD(mScale, -2.0, 2.0);
+		mNudge = (float)LD_ClampD(mNudge, -0.5, 0.5);
+		mRange = (float)LD_ClampD(mRange, 0.0, 2.0);
 	}
 
 	virtual int gettype()
@@ -75,6 +81,8 @@ public:
 
 	virtual void process()
 	{
+		if (mLevels < 2) mLevels = 2;
+		if (mLevels > MAX_LEVELS) mLevels = MAX_LEVELS;
 		float point[MAX_LEVELS];
 		int i;
 		{

@@ -30,6 +30,11 @@ public:
 		DESERIALIZE(mMin);
 		DESERIALIZE(mRounded);
 #pragma warning(default:4244; default:4800)
+		if (mAreaX < 1) mAreaX = 1;
+		if (mAreaX > 20) mAreaX = 20;
+		if (mAreaY < 1) mAreaY = 1;
+		if (mAreaY > 20) mAreaY = 20;
+		mV = (float)LD_ClampD(mV, 0.0, 1.0);
 	}
 
 	virtual int gettype()
@@ -107,6 +112,10 @@ public:
 	virtual void process()
 	{
 		int i, j;
+		if (mAreaX < 1) mAreaX = 1;
+		if (mAreaX > 20) mAreaX = 20;
+		if (mAreaY < 1) mAreaY = 1;
+		if (mAreaY > 20) mAreaY = 20;
 		// Reuse pre-allocated buffer; grow only when resolution changes (2.1)
 		int need = gDevice->mYRes * gDevice->mXRes * 3;
 		if (!mBuf || mBufSize != need)

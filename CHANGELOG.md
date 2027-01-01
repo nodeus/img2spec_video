@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.9.8 — Parameter safety audit (keyframes / presets / edited values)
+
+### Fixes
+- **Device options** (`readOptions` for ZX, ZX3x64, ZXHalfTile, C64Hires, C64Multicolor): clamp cell size, width/height cells, paper/ink indices, conversion/attrib/screen modes, bright/pivot bias; prevents out-of-bounds writes for edited `.isw`/keyframe/preset JSON. Fixed the Cell-size combo handler in device options (it used X resolution to compute height cells and could inflate resolution beyond buffer limits).
+- **C64 attribute buffer**: added one extra byte so C64 Multicolor's `papercolor` footer write/savescr at maximum (128×512, 8×1 cells) stays in bounds.
+- **Modifier deserialize/process guards**: Quantize `mLevels` (stack array `point[8]` overflow), Blur/MinMax kernel sizes, OrderedDither params/gradient bounds, ErrorDiffusion direction/sigma, MonoDither all family params, ScalePos scale/offset and resample-buffer cap, Curve points init/sanitization.
+- **Curve widget**: fixed out-of-bounds sentinel/insertion indexing when editing control points, safe zero-denominator `CurveValue`.
+- **libdither bridge**: null guards for palette/allocation failures in `LD_EnsurePalette`, galleries and modifier paths; `LD_GetOrdered` clamps gradient/variable params and falls back to Bayer 8x8 on `NULL`.
+- **Invalid device id**: clamped to 0 in snapshot deserialize/workspace load.
+- **New test**: `params_selftest` (`--params-selftest`, CTest) covers malformed device options and extreme modifier parameters (17 CTest tests total).
+
+### Docs
+- Added `docs/audit-params.md` (parameter safety audit summary), `docs/release-notes-5.9.8.md`; version bump to 5.9.8.
+
 ## 5.9.7 — Crash fix for keyframe navigation (degenerate ordered matrices)
 
 ### Fixes

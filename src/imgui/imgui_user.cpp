@@ -18,7 +18,10 @@ namespace ImGui
 		if (left == maxpoints - 1)
 			return points[maxpoints - 1].y;
 
-		float d = (p - points[left].x) / (points[left + 1].x - points[left].x);
+		float denom = points[left + 1].x - points[left].x;
+		if (fabsf(denom) < 1e-9f)
+			return points[left].y;
+		float d = (p - points[left].x) / denom;
 
 		return points[left].y + (points[left + 1].y - points[left].y) * d;
 	}
@@ -97,6 +100,8 @@ namespace ImGui
 				int left = 0;
 				while (left < max && points[left].x < pos.x) left++;
 				if (left) left--;
+				if (left > max - 2) left = max - 2;
+				if (left < 0) left = 0;
 
 				float p1dx = points[left].x - pos.x;
 				float p1dy = points[left].y - pos.y;
@@ -116,12 +121,12 @@ namespace ImGui
 				{
 					if (max < maxpoints)
 					{
-						max++;
-						for (i = max; i > left; i--)
+						for (i = max; i > left + 1; i--)
 						{
 							points[i] = points[i - 1];
 						}
 						points[left + 1] = pos;
+						max++;
 					}
 					if (max < maxpoints)
 						points[max].x = -1;

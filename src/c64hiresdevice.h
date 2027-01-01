@@ -1,4 +1,4 @@
-int gC64Palette[16]
+﻿int gC64Palette[16]
 {
 		0x000000,
 		0xFFFFFF,
@@ -53,7 +53,7 @@ public:
 
 
 	// Spectrum format data
-	unsigned char mAttributes[128 * 64 * 8 * 2]; // big enough for 8x1 attribs in 3x64 mode at 1024x512
+	unsigned char mAttributes[128 * 64 * 8 * 2 + 1]; // big enough for 8x1 attribs in 3x64 mode at 1024x512
 	unsigned char mBitmap[128 * 512];
 	unsigned int mAttrEpoch;
 
@@ -70,7 +70,7 @@ public:
 		mOptHeightCells = mYRes / 8;
 
 		mAttrEpoch = 0xFFFFFFFFu;
-		memset(mAttributes, 0, 128 * 64 * 8 * 2);
+		memset(mAttributes, 0, sizeof(mAttributes));
 		memset(mBitmap, 0, 128 * 512);
 	}
 
@@ -433,7 +433,20 @@ public:
 			"Light green (13)\0"
 			"Light blue (14)\0"
 			"Light grey (15)\0")) gDirty = 1;
-		if (ImGui::Combo("Attribute cell size", &mOptCellSize, "8x8 (standard)\08x4 (bicolor)\08x2\08x1\0")) { gDirty = 1; mOptHeightCells = mXRes / (8 >> mOptCellSize); mXRes = mOptHeightCells * (8 >> mOptCellSize); gDirtyPic = 1; }
+		if (ImGui::Combo("Attribute cell size", &mOptCellSize, "8x8 (standard)\08x4 (bicolor)\08x2\08x1\0"))
+		{
+			gDirty = 1;
+			int cellh = 8 >> mOptCellSize;
+			int hc = mYRes / cellh;
+			if (hc < 1) hc = 1;
+			if (hc > 512 / cellh) hc = 512 / cellh;
+			mOptHeightCells = hc;
+			mYRes = hc * cellh;
+			if (mOptWidthCells < 1) mOptWidthCells = 1;
+			if (mOptWidthCells > 128) mOptWidthCells = 128;
+			mXRes = mOptWidthCells * 8;
+			gDirtyPic = 1;
+		}
 		if (ImGui::SliderInt("Bitmap width in cells", &mOptWidthCells, 1, 1028 / 8)) { gDirty = 1; gDirtyPic = 1; mXRes = mOptWidthCells * 8; }
 		if (ImGui::SliderInt("Bitmap height in cells", &mOptHeightCells, 1, 512 / (8 >> mOptCellSize))) { gDirty = 1; gDirtyPic = 1; mYRes = mOptHeightCells * (8 >> mOptCellSize); }
 	}
@@ -499,6 +512,17 @@ public:
 		READCONFIG(mOptHeightCells);
 #pragma warning(default:4244; default:4800)
 #undef READCONFIG
+		if (mOptCellSize < 0) mOptCellSize = 0;
+		if (mOptCellSize > 3) mOptCellSize = 3;
+		if (mOptWidthCells < 1) mOptWidthCells = 1;
+		if (mOptWidthCells > 128) mOptWidthCells = 128;
+		if (mOptHeightCells < 1) mOptHeightCells = 1;
+		int maxHC = 512 / (8 >> mOptCellSize);
+		if (mOptHeightCells > maxHC) mOptHeightCells = maxHC;
+		if (mOptPaper < 0) mOptPaper = 0;
+		if (mOptPaper > 16) mOptPaper = 16;
+		if (mOptAttribOrder < 0) mOptAttribOrder = 0;
+		if (mOptAttribOrder > 1) mOptAttribOrder = 1;
 
 		mXRes = mOptWidthCells * 8;
 		mYRes = mOptHeightCells * (8 >> mOptCellSize);

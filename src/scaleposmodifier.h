@@ -32,6 +32,12 @@ public:
 		DESERIALIZE(mHQ);
 		DESERIALIZE(mScale);
 #pragma warning(default:4244; default:4800)
+		mScale = (float)LD_ClampD(mScale, 0.0, 4.0);
+		if (mX < -65536) mX = -65536;
+		if (mX > 65536) mX = 65536;
+		if (mY < -65536) mY = -65536;
+		if (mY > 65536) mY = 65536;
+		mCacheValid = false;
 	}
 
 	virtual int gettype()
@@ -96,6 +102,10 @@ public:
 	{
 		if (gDirtyPic && gSourceImageData)
 		{
+			if (mX < -65536) mX = -65536;
+			if (mX > 65536) mX = 65536;
+			if (mY < -65536) mY = -65536;
+			if (mY > 65536) mY = 65536;
 			// Fast path (P2): source already matches the device resolution and
 			// the modifier is a 1:1 copy (common video workflow where the
 			// decoder scales to device size). Skip stbir entirely.
@@ -111,12 +121,16 @@ public:
 				return;
 			}
 			int i, j;
+			mScale = (float)LD_ClampD(mScale, 0.0, 4.0);
 			int h = (int)floor(gSourceImageY * mScale);
 			int w = (int)floor(gSourceImageX * mScale);
 			// Reuse pre-allocated resample buffer; grow only when scaled size grows (2.1)
 			unsigned int *temp = 0;
 			if (h > 0 && w > 0)
 			{
+				// Guard against absurdly large resample buffers from edited params.
+				if ((long long)w * (long long)h > 64LL * 1024 * 1024)
+					return;
 				if (!mTemp || mTempSize < h * w)
 				{
 					delete[] mTemp;

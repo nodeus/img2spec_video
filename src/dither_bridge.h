@@ -149,10 +149,25 @@ static const char *LD_ORDERED_COMBO =
 	"Variable 2x2 (step)\0" "Variable 4x4 (step)\0" "Interleaved Gradient\0";
 
 // Parametric ordered factory. Caller frees with OrderedDitherMatrix_free().
+static double LD_ClampD(double v, double lo, double hi)
+{
+	if (!(v >= lo)) return lo;  // also catches NaN
+	if (v > hi) return hi;
+	return v;
+}
+
 static OrderedDitherMatrix *LD_GetOrdered(int idx, int varStep, int gradSize, double ga, double gb, double gc)
 {
 	if (idx < 0) idx = 0;
 	if (idx >= LD_ORDERED_COUNT) idx = 0;
+	// Clamp configurable parameters (keyframes/presets may carry arbitrary values).
+	if (varStep < 0) varStep = 0;
+	if (varStep > 100) varStep = 100;
+	if (gradSize < 2) gradSize = 2;
+	if (gradSize > 64) gradSize = 64;
+	ga = LD_ClampD(ga, 0.0, 1.0);
+	gb = LD_ClampD(gb, 0.0, 1.0);
+	gc = LD_ClampD(gc, 0.0, 100.0);
 	OrderedDitherMatrix *m = 0;
 	if (idx < LD_ORDERED_FIXED)
 		m = LD_ORDERED[idx].fn();
@@ -178,6 +193,8 @@ static OrderedDitherMatrix *LD_ShiftOrdered(OrderedDitherMatrix *m, int xofs, in
 	if (!m)
 		return 0;
 	int w = m->width, h = m->height;
+	if (w <= 0 || h <= 0)
+		return 0;
 	xofs %= w; if (xofs < 0) xofs += w;
 	yofs %= h; if (yofs < 0) yofs += h;
 	if (xofs == 0 && yofs == 0)
@@ -256,6 +273,8 @@ static void LD_FreePalette(CachedPalette *&pal)
 static void LD_EnsurePalette(CachedPalette *&pal, char *devName, int devNameCap,
 	int &savedCount, int &savedMode, unsigned int &savedVersion, Device *dev, int mode)
 {
+	if (!dev || devNameCap <= 0)
+		return;
 	int count = dev->palette_count();
 	bool same = (pal != 0 && savedMode == mode && savedCount == count &&
 		savedVersion == gPaletteVersion &&
@@ -269,6 +288,8 @@ static void LD_EnsurePalette(CachedPalette *&pal, char *devName, int devNameCap,
 	savedMode = mode;
 	savedVersion = gPaletteVersion;
 	BytePalette *bp = BytePalette_new((size_t)count);
+	if (!bp)
+		return;
 	for (int i = 0; i < count; i++)
 	{
 		int c = dev->palette_entry(i);
@@ -279,7 +300,13 @@ static void LD_EnsurePalette(CachedPalette *&pal, char *devName, int devNameCap,
 		bc.a = 255;
 		BytePalette_set(bp, (size_t)i, &bc);
 	}
-	pal = CachedPalette_new();
+	CachedPalette *np = CachedPalette_new();
+	if (!np)
+	{
+		BytePalette_free(bp);
+		return;
+	}
+	pal = np;
 	CachedPalette_from_BytePalette(pal, bp);
 	BytePalette_free(bp);
 	CachedPalette_update_cache(pal, (enum ColorComparisonMode)mode, 0);
