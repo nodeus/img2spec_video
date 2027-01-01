@@ -3451,9 +3451,12 @@ int main(int aParamc, char**aParams)
 					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lower = better quality and larger file (CRF/QP 0..51)");
 				}
 				ImGui::SliderInt("Scale", &gOptExportScale, 1, 32);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Output size multiplier: device resolution * scale (x1 = native)");
 				ImGui::InputText("Extra ffmpeg params", gOptExportExtraParams, 1024);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Appended to the encoder ffmpeg command line");
 				ImGui::Combo("ffmpeg loglevel", &gOptExportLoglevel,
 					"info\0error\0warning\0verbose\0debug\0");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Verbosity of ffmpeg encode logs written to temp files");
 				ImGui::Separator();
 				ImGui::Text("Export range:");
 				if (!gVideoExportActive)
@@ -3538,9 +3541,13 @@ int main(int aParamc, char**aParams)
 				const char *encoders[] = {"NVENC", "AMF", "x264"};
 				const char *formats[] = {"mp4", "mkv", "gif"};
 				if (isGif)
+				{
 					ImGui::Text("Settings: %s | x%d | %g fps",
 						formats[gOptExportFormat],
 						gOptExportScale, gVideoFps);
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("GIF: ffmpeg palettegen/paletteuse at video fps.\nEncoder and CRF quality do not apply to GIF export.");
+				}
 				else
 					ImGui::Text("Settings: %s | %s | x%d | Q%d | %g fps",
 						formats[gOptExportFormat],
