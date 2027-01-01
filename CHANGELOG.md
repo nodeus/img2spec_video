@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.9.6 — Attribute/Bitmap refresh and video audio playback
+
+### Fixes
+- **Attribute/Bitmap window**: async preview now snapshots the worker device's `filter()` outputs (ZX attributes/bitmaps, C64 attributes/bitmaps) and restores them into the main device on result application (`Device::snapshot_preview_state` / `restore_preview_state`), so the Attrib/bitmap view updates instead of staying black/stale.
+- **Regression test**: `preview_selftest` now also verifies the device attribute/bitmap state is restored and changes between frames.
+
+### Features
+- **Video preview audio**: ffmpeg PCM stream (s16le stereo at device rate) decoded on a worker thread, queued via SDL2 audio on the main thread; starts on Play, stops on Pause, restarts on seek and Loop, syncs with In/Out export range. Options → **Mute video audio** (`Config.gOptVideoMute`). Export audio is unchanged.
+
+### Docs
+- Version bump to 5.9.6; README/README_ru updated (audio playback, mute, Attrib/bitmap refresh); `docs/release-notes-5.9.6.md`.
+
 ## 5.9.5 — Fix frozen video preview in async mode
 
 ### Fixes

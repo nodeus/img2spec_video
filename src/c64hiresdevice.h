@@ -30,6 +30,24 @@ public:
 
 	virtual char *getname() { return "C64Hires"; }
 
+	virtual void snapshot_preview_state(std::vector<unsigned char> &out)
+	{
+		size_t n = sizeof(mAttributes) + sizeof(mBitmap);
+		out.resize(n);
+		unsigned char *p = out.data();
+		memcpy(p, mAttributes, sizeof(mAttributes)); p += sizeof(mAttributes);
+		memcpy(p, mBitmap, sizeof(mBitmap));
+	}
+	virtual void restore_preview_state(const std::vector<unsigned char> &in)
+	{
+		size_t n = sizeof(mAttributes) + sizeof(mBitmap);
+		if (in.size() != n) return;
+		const unsigned char *p = in.data();
+		memcpy(mAttributes, p, sizeof(mAttributes)); p += sizeof(mAttributes);
+		memcpy(mBitmap, p, sizeof(mBitmap));
+		mAttrEpoch = 0xFFFFFFFFu;
+	}
+
 	// Raw dump: 8000 bitmap + 1000 attributes, no load address (not a .prg).
 	virtual const char *dumpext() { return "h64"; }
 

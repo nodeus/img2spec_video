@@ -9,10 +9,75 @@
 
 #include "video/frame_loader.h"
 #include "video/video_decode.h"
+#include "video/audio_player.h"
 
 static video::FrameLoader gFrameLoader;
 static uint64_t gVideoRequestToken = 0;
 static bool gVideoRequestInFlight = false;
+
+// Video preview audio (SDL2 audio queue + ffmpeg PCM stream).
+static video::AudioPlayer gAudioPlayer;
+static bool gAudioShouldPlay = false;
+static bool gAudioWasWant = false;
+
+static void video_audio_stop()
+{
+	gAudioPlayer.stop();
+	gAudioShouldPlay = false;
+}
+
+static void video_audio_restart_at(int frame)
+{
+	if (!gVideoMode || !gVideoFilename[0] || gOptVideoMute || gVideoExportActive)
+	{
+		video_audio_stop();
+		return;
+	}
+	double fps = (gVideoFps > 0.0) ? gVideoFps : 25.0;
+	int playEndFrame = (gVideoTotalFrames > 1) ? (gVideoTotalFrames - 1) : 0;
+	if (gVideoExportOut >= 0 && gVideoExportOut < gVideoTotalFrames)
+		playEndFrame = gVideoExportOut;
+	if (frame < 0) frame = 0;
+	double t = (double)frame / fps;
+	double dur = (double)(playEndFrame + 1) / fps - t;
+	if (dur <= 0.0)
+	{
+		video_audio_stop();
+		return;
+	}
+	gAudioShouldPlay = gAudioPlayer.start(gVideoFilename, t, dur);
+}
+
+static void video_audio_sync()
+{
+	gAudioPlayer.update();
+	bool want = gVideoMode && gVideoPlaying && !gOptVideoMute && !gVideoExportActive;
+	if (!want)
+	{
+		if (gAudioShouldPlay || gAudioWasWant)
+			video_audio_stop();
+		gAudioWasWant = false;
+		return;
+	}
+	if (!gAudioWasWant)
+	{
+		gAudioWasWant = true;
+		video_audio_restart_at(gVideoCurrentFrame);
+	}
+	else if (gAudioShouldPlay && !gAudioPlayer.active())
+	{
+		// Audio stream reached its end (or failed to start): stay silent until
+		// playback restarts, seeks or loops.
+		gAudioShouldPlay = false;
+	}
+}
+
+static void video_audio_shutdown()
+{
+	video_audio_stop();
+	gAudioPlayer.shutdown();
+	gAudioWasWant = false;
+}
 
 // Copy a decoded RGB24 frame into the source/device buffers, apply the
 // effective keyframe and refresh the Original texture.
@@ -259,6 +324,8 @@ void load_video(const char *filename)
 	// Flush any pending sidecar write for the previous video before switching
 	keyframe_flush_sidecar();
 	keyframe_thumbs_clear();
+	video_audio_stop();
+	gAudioWasWant = false;
 	// Clear any existing keyframes from previous video
 	keyframe_clear();
 	gVideoPlaying = false;

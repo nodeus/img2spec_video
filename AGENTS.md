@@ -6,7 +6,7 @@ C++17 GUI tool (SDL2 + ImGui) for converting images to ZX Spectrum / retro-platf
 
 ## Version
 
-Current: **5.9.5** (package version from CMake `project(Img2Spec VERSION 5.9.5)`; `VERSION` string passed to the compiler as `5.9`, fallback in `src/main.cpp`; Windows exe has FileVersion/ProductVersion 5.9.5).
+Current: **5.9.6** (package version from CMake `project(Img2Spec VERSION 5.9.6)`; `VERSION` string passed to the compiler as `5.9`, fallback in `src/main.cpp`; Windows exe has FileVersion/ProductVersion 5.9.6).
 
 ## Build
 

@@ -154,6 +154,26 @@ public:
 
 	virtual char *getname() { return "ZXSpectrum"; }
 
+	virtual void snapshot_preview_state(std::vector<unsigned char> &out)
+	{
+		size_t n = sizeof(mSpectrumAttributes) + sizeof(mSpectrumBitmap) + sizeof(mSpectrumBitmapLinear);
+		out.resize(n);
+		unsigned char *p = out.data();
+		memcpy(p, mSpectrumAttributes, sizeof(mSpectrumAttributes)); p += sizeof(mSpectrumAttributes);
+		memcpy(p, mSpectrumBitmap, sizeof(mSpectrumBitmap)); p += sizeof(mSpectrumBitmap);
+		memcpy(p, mSpectrumBitmapLinear, sizeof(mSpectrumBitmapLinear));
+	}
+	virtual void restore_preview_state(const std::vector<unsigned char> &in)
+	{
+		size_t n = sizeof(mSpectrumAttributes) + sizeof(mSpectrumBitmap) + sizeof(mSpectrumBitmapLinear);
+		if (in.size() != n) return;
+		const unsigned char *p = in.data();
+		memcpy(mSpectrumAttributes, p, sizeof(mSpectrumAttributes)); p += sizeof(mSpectrumAttributes);
+		memcpy(mSpectrumBitmap, p, sizeof(mSpectrumBitmap)); p += sizeof(mSpectrumBitmap);
+		memcpy(mSpectrumBitmapLinear, p, sizeof(mSpectrumBitmapLinear));
+		mAttrEpoch = 0xFFFFFFFFu;
+	}
+
 
 	// Spectrum format data
 	unsigned char mSpectrumAttributes[128 * 64 * 8 * 2]; // big enough for 8x1 attribs in 3x64 mode at 1024x512

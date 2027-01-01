@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.7)
-project(Img2Spec VERSION 5.9.5 LANGUAGES C CXX)
+project(Img2Spec VERSION 5.9.6 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,8 @@ set(SOURCES
         src/video/video_decode.h
         src/video/frame_loader.cpp
         src/video/frame_loader.h
+        src/video/audio_player.cpp
+        src/video/audio_player.h
 
         src/imgui/imconfig.h
         src/imgui/imgui.cpp

@@ -1,4 +1,4 @@
-# Image Spectrumizer 5.9.5
+# Image Spectrumizer 5.9.6
 
 ![Screenshot](img2spec2.jpg)
 
@@ -75,6 +75,7 @@ PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 - Audio muxed from source during encoding (single pass, AAC; cut to the export range)
 - Playback **Loop** (repeats In–Out), scrub **frame skip** (refresh every N-th frame), In/Out jump buttons, `loading...` indicator and last-frame processing time
 - Export **presets** (MP4 x1/x4, MKV x2, GIF x2), **export queue** (Add to queue / Start queue / Clear queue), ffmpeg/ffprobe status check, rough output size/time estimate
+- **Audio playback** during video preview (ffmpeg PCM → SDL2 audio; follows Play/Pause/seek/Loop and In/Out range; Options → Mute video audio)
 - Export formats validated by end-to-end test `video_export_e2e`
 - Exports without keyframes/dumps automatically use parallel `--pipe-workers` (up to 8 workers) for faster encoding
 - GUI preview processed asynchronously in a worker thread with drop-frame (Options → Async GUI preview, default on; GL uploads stay on the main thread)
