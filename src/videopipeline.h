@@ -31,6 +31,7 @@ static void video_apply_frame(int frameNum, const unsigned char *buf)
 
 	if (gSourceImageData)
 		core::rgb24_to_word(vw * vh, buf, gSourceImageData);
+		gSourceVersion++;
 
 	// Copy into device buffer (clipped to device resolution)
 	for (int y = 0; y < gDevice->mYRes; y++)

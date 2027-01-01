@@ -89,6 +89,8 @@ Still, if you find it useful, great!
 // Custom palette (P4): incremented on any palette edit so lookup caches and
 // precomputed palette tables are rebuilt.
 unsigned int gPaletteVersion = 0;
+// Incremented whenever source pixels change (per-thread for pipe workers).
+thread_local unsigned long long gSourceVersion = 0;
 // Main (GUI/OpenGL) thread id: worker threads must not touch GL textures.
 static std::thread::id gMainThreadId;
 int gOptAsyncPreview = 1; // async GUI preview worker (Options)
@@ -1284,6 +1286,7 @@ bool loadimg(char *aFilename = nullptr)
 		if (gSourceImageData)
 			stbi_image_free(gSourceImageData);
 		gSourceImageData = data;
+		gSourceVersion++;
 
 
 		int i, j;
@@ -1352,7 +1355,10 @@ void generateimg()
 	gSourceImageX = gDevice->mXRes;
 	gSourceImageY = gDevice->mYRes;
 	if (gSourceImageData)
+	{
 		memcpy(gSourceImageData, gBitmapOrig, (size_t)gDevice->mXRes * (size_t)gDevice->mYRes * 4);
+		gSourceVersion++;
+	}
 
 	update_texture(gTextureOrig, gBitmapOrig);
 	gDirty = 1;
@@ -1631,6 +1637,7 @@ static int run_pipe_workers(int workers, int dw, int dh, int sw, int sh, int dpi
 					ctx->sourceImageData = srcBuf;
 					if (srcBuf)
 						core::rgb24_to_word(spixels, sl->in.data(), srcBuf);
+					gSourceVersion++;
 					if (sw == dw && sh == dh && srcBuf)
 						memcpy(ctx->bitmapOrig, srcBuf, (size_t)dpixels * 4);
 					else
@@ -1787,6 +1794,7 @@ void pipe_loop()
 		gSourceImageY = sh;
 		if (gSourceImageData)
 			core::rgb24_to_word(spixels, buf, gSourceImageData);
+			gSourceVersion++;
 
 		// Copy center-clipped version into device buffer
 		if (sw == dw && sh == dh && gSourceImageData)

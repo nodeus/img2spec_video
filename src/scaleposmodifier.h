@@ -7,6 +7,11 @@ public:
 	int mOnce;
 	unsigned int *mTemp;  // pre-allocated resample buffer (2.1)
 	int mTempSize;
+	// Resample cache keyed by source version + parameters.
+	bool mCacheValid;
+	unsigned long long mCacheSrcVer;
+	int mCacheW, mCacheH, mCacheSrcW, mCacheSrcH, mCacheX, mCacheY, mCacheHQ;
+	float mCacheScale;
 
 	virtual char *getname() { return "ScalePos"; }
 
@@ -44,6 +49,10 @@ public:
 		mOnce = 0;
 		mTemp = 0;
 		mTempSize = 0;
+		mCacheValid = false;
+		mCacheSrcVer = 0;
+		mCacheW = mCacheH = mCacheSrcW = mCacheSrcH = mCacheX = mCacheY = mCacheHQ = 0;
+		mCacheScale = 0.0f;
 	}
 
 	virtual ~ScalePosModifier()
@@ -115,21 +124,35 @@ public:
 					mTempSize = h * w;
 				}
 				temp = mTemp;
-			if (mHQ && !(w == gSourceImageX && h == gSourceImageY))
+			bool cacheHit = mCacheValid && mTemp != 0 && mCacheSrcVer == gSourceVersion &&
+				mCacheW == w && mCacheH == h &&
+				mCacheSrcW == gSourceImageX && mCacheSrcH == gSourceImageY &&
+				mCacheX == mX && mCacheY == mY && mCacheHQ == (mHQ ? 1 : 0) &&
+				mCacheScale == mScale;
+			if (!cacheHit)
 			{
-				stbir_resize_uint8(
-					(unsigned char*)gSourceImageData, gSourceImageX, gSourceImageY, 0,
-					(unsigned char*)temp, w, h, 0, 4);
-			}
-			else
-			{
-				for (i = 0; i < h; i++)
+				if (mHQ && !(w == gSourceImageX && h == gSourceImageY))
 				{
-					for (j = 0; j < w; j++)
+					stbir_resize_uint8(
+						(unsigned char*)gSourceImageData, gSourceImageX, gSourceImageY, 0,
+						(unsigned char*)temp, w, h, 0, 4);
+				}
+				else
+				{
+					for (i = 0; i < h; i++)
 					{
-						temp[i * w + j] = gSourceImageData[(i * gSourceImageY / h) * gSourceImageX + (j * gSourceImageX / w)] | 0xff000000;
+						for (j = 0; j < w; j++)
+						{
+							temp[i * w + j] = gSourceImageData[(i * gSourceImageY / h) * gSourceImageX + (j * gSourceImageX / w)] | 0xff000000;
+						}
 					}
 				}
+				mCacheValid = true;
+				mCacheSrcVer = gSourceVersion;
+				mCacheW = w; mCacheH = h;
+				mCacheSrcW = gSourceImageX; mCacheSrcH = gSourceImageY;
+				mCacheX = mX; mCacheY = mY; mCacheHQ = mHQ ? 1 : 0;
+				mCacheScale = mScale;
 			}
 			} // if (h > 0 && w > 0)
 
