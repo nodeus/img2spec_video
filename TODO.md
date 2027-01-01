@@ -84,11 +84,15 @@ ZX3x64 lookup, platform-артефакты P3, разбиение остальн
 
 - [~] Разбить `main.cpp`: вынесены `core/cli.*`, `core/convert.*`,
       `core/recent_files.*`, `platform/*`, `video/*`, `export_queue.h`,
-      `dither_gallery.h`. Осталось: панели Image, Modifiers/Presets,
-      Keyframes, Options, Export, History; убрать дублирование `#ifdef _WIN32`.
-- [~] Почистить предупреждения MSVC (`C4312`, `C4244`, `LNK4217`), мёртвый
-      код и закомментированные блоки. Legacy `gOptImagesDocked` задокументирован
-      в `AGENTS.md` (оставлен для совместимости формата `.isw`).
+      `dither_gallery.h`, `history.h` (Undo/Redo). Осталось: панели Image,
+      Modifiers/Presets, Keyframes, Options, Export; убрать дублирование
+      `#ifdef _WIN32`.
+- [x] Почистить предупреждения MSVC: сборка Release без C4005/C4390/C4996/
+      LNK4217/LNK4044 (`MODULE_API_EXPORTS` для C++ TU, `_CRT_SECURE_NO_WARNINGS`
+      точечно, `--whole-archive` только MinGW, пустые `;` заменены). Мёртвый
+      код/закомментированные блоки — по мере разбиения `main.cpp`. Legacy
+      `gOptImagesDocked` задокументирован в `AGENTS.md` (оставлен для
+      совместимости формата `.isw`).
 - [ ] Проверить `docs/m0`–`docs/m6` на актуальность после релиза.
 
 ## Проверки перед следующим релизом

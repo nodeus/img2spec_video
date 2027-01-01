@@ -157,14 +157,26 @@ else ()
 endif ()
 
 add_executable(img2spec_video WIN32 ${SOURCES})
+if (MSVC)
+    # MSVC only: keep main.cpp's own empty _CRT_SECURE_NO_WARNINGS (stb headers
+    # redefine it identically) while silencing C4996 in the other TUs.
+    set_source_files_properties(
+            ${LIBDITHER_SOURCES}
+            src/platform/platform.cpp
+            src/core/recent_files.cpp
+            src/video/video_decode.cpp
+            PROPERTIES COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+endif ()
 target_compile_definitions(img2spec_video PRIVATE
         VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}"
         PACKAGE_VERSION="${PROJECT_VERSION}")
 set_target_properties(img2spec_video PROPERTIES OUTPUT_NAME "img2spec_video")
 # See LIBDITHER_SOURCES above: vendored C code requires C11.
 set_target_properties(img2spec_video PROPERTIES C_STANDARD 11)
-if (WIN32)
+if (MINGW)
     target_link_libraries(img2spec_video -Wl,--whole-archive ${SDL2_MAIN_LIBRARY} -Wl,--no-whole-archive)
+elseif (WIN32)
+    target_link_libraries(img2spec_video ${SDL2_MAIN_LIBRARY})
 endif ()
 target_link_libraries(img2spec_video ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} Threads::Threads)
 

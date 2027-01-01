@@ -1,4 +1,4 @@
-// dither_bridge.h — img2spec adapter over vendored libdither (src/libdither/).
+﻿// dither_bridge.h — img2spec adapter over vendored libdither (src/libdither/).
 // Libdither does the dithering math; this file only:
 //  - registries (UI index -> libdither getter) for all algorithms,
 //  - Device palette -> CachedPalette (all 10 comparison modes),
@@ -14,6 +14,8 @@
 
 #include <string.h>
 #include <math.h>
+// libdither is compiled directly into this executable (not a DLL).
+#define MODULE_API_EXPORTS
 #include "libdither/libdither.h"
 
 // All comparison modes; indices match enum ColorComparisonMode.
