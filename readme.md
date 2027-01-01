@@ -58,6 +58,7 @@ PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 - **Themes** Classic/Dark/Light and **UI scale** 0.75–2.0x (HiDPI) in Options.
 - Per-user configuration directory (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): presets, autosave, `imgui.ini`, crash log.
 - Unsaved-changes prompt on exit; keyboard shortcuts `Ctrl+O` (load workspace), `Ctrl+S` (save), `Ctrl+E` (export video), `Space`/arrows in video mode.
+- **File → Recent** list of the last 10 workspaces/images/videos (persisted in `<config>/recent.txt`); keyframe sidecars are stored next to the video (`<video>.keyframes.json`, legacy cwd path read as fallback).
 
 ### Video Mode
 

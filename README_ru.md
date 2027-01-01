@@ -55,6 +55,7 @@ PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассембл�
 - Пользовательский конфиг-каталог (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): пресеты, автосейв, `imgui.ini`, crash log.
 - Предупреждение о несохранённых изменениях при выходе; горячие клавиши `Ctrl+O` (workspace), `Ctrl+S` (сохранить), `Ctrl+E` (экспорт видео), `Space`/стрелки в видео.
 - Встроенные горячие клавиши и подсказки для color distance, конвертации ZX, энкодеров/качества, семейств MonoDither.
+- **File → Recent**: последние 10 workspace/изображений/видео (хранятся в `<config>/recent.txt`); sidecar keyframes пишется рядом с видео (`<video>.keyframes.json`, старый путь в cwd читается как fallback).
 
 ### Видео-режим
 
