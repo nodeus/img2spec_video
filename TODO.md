@@ -93,11 +93,13 @@ ZX3x64 lookup, platform-артефакты P3, разбиение остальн
       код/закомментированные блоки — по мере разбиения `main.cpp`. Legacy
       `gOptImagesDocked` задокументирован в `AGENTS.md` (оставлен для
       совместимости формата `.isw`).
-- [ ] Проверить `docs/m0`–`docs/m6` на актуальность после релиза.
+- [x] Проверены `docs/m0`–`docs/m6` после релиза: все помечены «Статус
+      релиза 5.9.0» и остаются историческими описаниями этапов; актуальные
+      изменения после 5.9.2 отражены в CHANGELOG/TODO/README.
 
 ## Проверки перед следующим релизом
 
-- `ctest --test-dir build -C Release --output-on-failure` — 12/12 зелёные.
+- `ctest --test-dir build -C Release --output-on-failure` — 14/14 зелёные.
 - `python tests/benchmark.py --runs 2 --frames 8` + `tests/check_benchmark.py`.
 - Ручной смоук: Scale/Pos, Undo/Redo (live и keyframes), пресеты, галереи,
       инспектор ячейки, видео/loop/очередь экспорта, A/B split, batch CLI.
