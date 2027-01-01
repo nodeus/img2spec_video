@@ -1,12 +1,14 @@
-# TODO — текущий backlog img2spec_video (после релиза 5.9.3)
+# TODO — текущий backlog img2spec_video (после релиза 5.9.4)
 
-Вошло в 5.9.3: многопоточный `--pipe` (`--pipe-workers N`, `ProcContext` +
+Вошло в 5.9.3/5.9.4: многопоточный `--pipe` (`--pipe-workers N`, `ProcContext` +
 воркеры) и параллельный экспорт, асинхронный GUI-preview, точный ZX3x64
 lookup (5.22→2.81 мс/кадр), ScalePos fast-path/кэш ресемплинга, кастомные
 палитры (редактор + JSON), превью ключей, тултипы MonoDither/экспорта,
 рефакторинг (`core/recent_files.*`, `export_queue.h`, `history.h`,
 `autosave.h`), чистка предупреждений MSVC (Release без предупреждений),
-Linux `.deb` в release workflow, тест `cli_info`.
+Linux `.deb` в release workflow, тест `cli_info`. В 5.9.4 исправлены релизная
+упаковка Linux (`readme.md` в нижнем регистре, документы в `.deb`) и сборка
+всех тестовых целей (включая `frame_loader_test`) в Windows CI/Release.
 
 Осталось (крупные/платформенные): ускорение самого stbir при реальном
 масштабе ≠1, macOS `.app`/universal/codesign/notarization и AppImage,

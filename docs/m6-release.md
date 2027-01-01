@@ -76,4 +76,8 @@ uploads `golden_manifest.json` / `cli_manifest.json` as
 * Linux packages assume system SDL2/GTK3. `release.yml` additionally builds a
   Debian package with `packaging/linux/make_deb.sh` (`img2spec_video-<ver>-linux-<arch>.deb`,
   depends on `libsdl2-2.0-0`, `libgtk-3-0`, `libgl1`); AppImage is not provided.
+* 5.9.4 fixes: install uses the real lowercase `readme.md` (case-sensitive
+  Linux filesystems), `.deb` docs include `readme.md`/`README_ru.md`/`CHANGELOG.md`,
+  and Windows CI/Release build all targets so `frame_loader_test` exists for
+  CTest.
 * Tagging the release and pushing it (`v5.9.0`) is left to the maintainer.

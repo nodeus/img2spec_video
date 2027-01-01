@@ -61,7 +61,7 @@ jobs:
           Expand-Archive SDL2-devel.zip -DestinationPath sdl2
           $sdlDir = (Get-ChildItem sdl2 -Directory | Select-Object -First 1).FullName
           cmake -S . -B build -A x64 -DSDL2_DIR="$sdlDir\cmake"
-          cmake --build build --config Release --target img2spec_video
+          cmake --build build --config Release
           Copy-Item "$sdlDir\lib\x64\SDL2.dll" build\Release\
 
       - name: Configure and build (Linux)
