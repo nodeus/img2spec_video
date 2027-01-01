@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.9.1 — Post-release fixes & workflow polish
+
+### Fixes
+- **Keyframes sidecar** now saved next to the video (`<video>.keyframes.json`, reads legacy cwd path as fallback)
+- Built-in starter preset `WhatIsThis` string contained literal `VERSION` (invalid JSON) — fixed
+- Scale/Position no longer skips the source on the generated startup image (5.9.0 regression fix carried in this line)
+
+### Improvements
+- **`--batch-recursive`** preserves subfolder structure (creates subdirectories under out-dir) instead of flat `sub_` prefix
+- **File → Recent** (MRU, last 10 workspace/image/video paths, stored in `<config>/recent.txt`, Clear recent)
+- CLI **`--version`** and **`--help`** (no GUI/SDL); help lists all flags
+- MonoDither tooltips: family description + Mask apply (Modulate / Replace B/W)
+- Documentation: release notes 5.9.0/5.9.1, README/README_ru updates (CLI flags, recent files, sidecar), `AGENTS.md`, `plan.md`, `TODO.md`, `tests/README.md`, status notes in `docs/m0`–`docs/m6`
+
 ## 5.9.0 — Foundation, performance, docking UI, CLI batch & release
 
 First fork release with M0–M6 + P0–P4 improvements. Version 5.9.0, package `img2spec_video-5.9.0-<platform>`.
