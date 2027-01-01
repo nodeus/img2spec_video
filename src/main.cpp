@@ -56,6 +56,7 @@ Still, if you find it useful, great!
 #include <thread>
 #include <mutex>
 #include <condition_variable>
+#include <chrono>
 #include <SDL.h>
 #include <SDL_syswm.h>
 #include <SDL_opengl.h>
@@ -81,7 +82,7 @@ Still, if you find it useful, great!
 #define VERSION "5.9"
 #endif
 #ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "5.9.4"
+#define PACKAGE_VERSION "5.9.5"
 #endif
 
 #define SERIALIZE(x) json_object_dotset_number(root, #x, x);
@@ -1939,6 +1940,9 @@ static void preview_async_thread()
 			}
 			ctx->dirty = 1;
 			ctx->dirtyPic = 1;
+			// New source frame in this worker: invalidate per-thread modifiers
+			// caches (ScalePos resample cache is keyed by gSourceVersion).
+			gSourceVersion++;
 			process_image();
 			ctx->device->filter();
 			std::vector<unsigned int> ro(ctx->bitmapOrig, ctx->bitmapOrig + dp);
@@ -2009,6 +2013,7 @@ static void preview_async_poll()
 	memcpy(gBitmapOrig, ro.data(), (size_t)n * 4);
 	memcpy(gBitmapProc, rp.data(), (size_t)n * 4);
 	memcpy(gBitmapSpec, rs.data(), (size_t)n * 4);
+	gImageEpoch++;
 	update_texture(gTextureOrig, gBitmapOrig);
 	update_texture(gTextureProc, gBitmapProc);
 	update_texture(gTextureSpec, gBitmapSpec);
@@ -2432,6 +2437,81 @@ int main(int aParamc, char**aParams)
 			zx->cell_inspect(999, 0, 0, ibuf, sizeof(ibuf));
 			if (!strstr(ibuf, "Hover a cell")) { fprintf(stderr, "FAIL cell: invalid cell text\n"); return 1; }
 			fprintf(stderr, "PASS cell: inspector attributes and cell_height ok\n");
+			return 0;
+		}
+	}
+
+	// Hidden async preview self-test (CTest preview_selftest): a new source
+	// frame in the worker must invalidate per-thread modifier caches (ScalePos).
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--preview-selftest") == 0)
+		{
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			gDeviceId = 0;
+			ScalePosModifier *sp = new ScalePosModifier;
+			sp->mX = 0; sp->mY = 0; sp->mScale = 1.0f; sp->mHQ = false;
+			addModifier(sp);
+			int vw = 256, vh = 192;
+			if (gSourceImageData) { free(gSourceImageData); gSourceImageData = 0; }
+			gSourceImageData = (unsigned int *)malloc((size_t)vw * vh * 4);
+			if (!gSourceImageData)
+			{
+				fprintf(stderr, "FAIL preview: source alloc failed\n");
+				return 1;
+			}
+			gSourceImageX = vw;
+			gSourceImageY = vh;
+			for (int i = 0; i < vw * vh; i++) gSourceImageData[i] = 0xff0000ffu; // red
+			gSourceVersion++;
+			gImageEpoch = 0;
+			gBitmapSpec[0] = 0;
+			gDirty = 1;
+			gDirtyPic = 1;
+			preview_async_submit();
+			gDirty = 0;
+			gDirtyPic = 0;
+			unsigned int epoch = gImageEpoch;
+			for (int t = 0; t < 2000 && gImageEpoch == epoch; t++)
+			{
+				preview_async_poll();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			unsigned int col1 = gBitmapSpec[0];
+			if (gImageEpoch == epoch || col1 == 0)
+			{
+				fprintf(stderr, "FAIL preview: first async frame not applied (epoch=%u col=%08x)\n",
+					gImageEpoch, col1);
+				preview_async_stop();
+				return 1;
+			}
+			for (int i = 0; i < vw * vh; i++) gSourceImageData[i] = 0xff00ff00u; // green
+			gSourceVersion++;
+			epoch = gImageEpoch;
+			gDirty = 1;
+			gDirtyPic = 1;
+			preview_async_submit();
+			gDirty = 0;
+			gDirtyPic = 0;
+			for (int t = 0; t < 2000 && gImageEpoch == epoch; t++)
+			{
+				preview_async_poll();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			unsigned int col2 = gBitmapSpec[0]; fprintf(stderr, "DBG col1=%08x col2=%08x orig=%08x proc=%08x spec=%08x epoch=%u\\n", col1, col2, gBitmapOrig[0], gBitmapProc[0], gBitmapSpec[0], gImageEpoch);
+			if (gImageEpoch == epoch || col2 == col1)
+			{
+				fprintf(stderr, "FAIL preview: frame did not update (col1=%08x col2=%08x)\n", col1, col2);
+				preview_async_stop();
+				return 1;
+			}
+			preview_async_stop();
+			free(gSourceImageData);
+			gSourceImageData = 0;
+			clear_modifiers();
+			fprintf(stderr, "PASS preview: async worker updates frames (ScalePos cache invalidated)\n");
 			return 0;
 		}
 	}

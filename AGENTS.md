@@ -6,7 +6,7 @@ C++17 GUI tool (SDL2 + ImGui) for converting images to ZX Spectrum / retro-platf
 
 ## Version
 
-Current: **5.9.4** (package version from CMake `project(Img2Spec VERSION 5.9.4)`; `VERSION` string passed to the compiler as `5.9`, fallback in `src/main.cpp`; Windows exe has FileVersion/ProductVersion 5.9.4).
+Current: **5.9.5** (package version from CMake `project(Img2Spec VERSION 5.9.5)`; `VERSION` string passed to the compiler as `5.9`, fallback in `src/main.cpp`; Windows exe has FileVersion/ProductVersion 5.9.5).
 
 ## Build
 
@@ -40,7 +40,7 @@ Requires `mingw-w64-cmake` (e.g. Arch AUR).
 - `src/*.h` — header-only device and modifier implementations (devices/modifiers still access globals declared in `main.cpp`, so include order there matters).
 - `img/` — screenshots for README (main-window.png, keyframes-ui.png, export-window.png).
 - `tests/` — black-box Python 3 tests, fixtures, golden baselines, benchmarks, video export E2E (see `tests/README.md`).
-- 14 CTest suites: `history_selftest`, `preset_selftest`, `cell_selftest`, `autosave_selftest`, `golden_pipe`, `cli_export`, `keyframes_semantics`, `dither_determinism`, `ui_smoke` (skip 77 без дисплея), `batch_cli`, `video_export_e2e` (skip 77 без ffmpeg), `frame_loader`, `pipe_workers`, `cli_info`.
+- 15 CTest suites: `history_selftest`, `preset_selftest`, `cell_selftest`, `autosave_selftest`, `preview_selftest`, `golden_pipe`, `cli_export`, `keyframes_semantics`, `dither_determinism`, `ui_smoke` (skip 77 без дисплея), `batch_cli`, `video_export_e2e` (skip 77 без ffmpeg), `frame_loader`, `pipe_workers`, `cli_info`.
 - `docs/` — milestone notes (`m0-baseline.md`, `m1-foundation.md`, `m2-video-keyframes.md`).
 - `.github/workflows/ci.yml` — Windows/Linux/macOS build + CTest CI.
 - `README.md` — English documentation.

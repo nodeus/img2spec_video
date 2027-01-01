@@ -1,4 +1,4 @@
-// videopipeline.h — video decode / navigation.
+﻿// videopipeline.h — video decode / navigation.
 // Textually included into main.cpp after globals and keyframe forward
 // declarations; uses gDevice, bitmaps, textures, gDirty flags.
 // GUI preview uses an asynchronous video::FrameLoader (persistent ffmpeg
@@ -31,7 +31,7 @@ static void video_apply_frame(int frameNum, const unsigned char *buf)
 
 	if (gSourceImageData)
 		core::rgb24_to_word(vw * vh, buf, gSourceImageData);
-		gSourceVersion++;
+	gSourceVersion++;
 
 	// Copy into device buffer (clipped to device resolution)
 	for (int y = 0; y < gDevice->mYRes; y++)
