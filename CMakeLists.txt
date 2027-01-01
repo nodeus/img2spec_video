@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.7)
+﻿cmake_minimum_required(VERSION 3.7)
 project(Img2Spec VERSION 5.9.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -57,6 +57,7 @@ set(SOURCES
         src/imgui_utils.h
         src/videopipeline.h
         src/export_queue.h
+        src/history.h
         src/keyframemanager.h
         src/exportmanager.h
 
