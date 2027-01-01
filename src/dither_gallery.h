@@ -169,7 +169,8 @@ static void LD_GalleryBuild(int kind, int compare, int varStep, int gradSize, fl
 	CachedPalette *pal = 0;
 	char devName[64] = {0};
 	int palCount = -1, palMode = -1;
-	LD_EnsurePalette(pal, devName, 64, palCount, palMode, gDevice, compare);
+	unsigned int palVersion = 0xFFFFFFFFu;
+	LD_EnsurePalette(pal, devName, 64, palCount, palMode, palVersion, gDevice, compare);
 
 	int *out = (int *)malloc((size_t)cellW * cellH * sizeof(int));
 	if (out)
