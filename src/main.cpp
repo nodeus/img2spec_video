@@ -61,7 +61,8 @@ Still, if you find it useful, great!
 #include "platform/platform.h"
 #include "platform/process.h"
 #include "core/cli.h"
-#include "core/convert.h"`r`n#include "core/recent_files.h"
+#include "core/convert.h"
+#include "core/recent_files.h"
 
 #include "parson/parson.h"
 
@@ -2199,7 +2200,8 @@ int main(int aParamc, char**aParams)
 		_snprintf(gUserConfigDir, sizeof(gUserConfigDir), "%s", cfg.c_str());
 	}
 	presets_ensure_builtin();
-	core::recent::set_config_dir(gUserConfigDir[0] ? gUserConfigDir : gStartupCwd);`r`n`tcore::recent::load();
+	core::recent::set_config_dir(gUserConfigDir[0] ? gUserConfigDir : gStartupCwd);
+	core::recent::load();
 	palette_save_defaults();
 
 	// --version / --help: no GUI or SDL needed.
