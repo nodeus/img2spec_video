@@ -1,5 +1,29 @@
 # Changelog
 
+## 5.9.3 — Performance, custom palettes, previews and packaging
+
+### Performance
+- **Multithreaded `--pipe`**: `--pipe-workers N` (1..64) with isolated per-thread `ProcContext` (device/stack/buffers), ordered output, fallback to 1 worker for keyframes/dumps; test `pipe_workers`
+- **Parallel export**: video exports without keyframes/dumps automatically pass `--pipe-workers` (up to 8 workers)
+- **Async GUI preview**: worker thread with drop-frame by request generation; GL texture uploads only on the main thread (`gMainThreadId`); Options → Async GUI preview (default on), sync fallback during export
+- **ZX3x64 lookup**: exact cell candidate tables (16³ RGB grid, conservative triangle bound, identical tie-break); `zx3x64` 5.22 → 2.81 ms/frame (~1.9x) with identical hashes
+- **ScalePos**: resample cache keyed by `gSourceVersion` + parameters; `w==srcW && h==srcH` fast path
+
+### UI / product
+- **Palette editor** window: edit device palette colors (16 ZX/C64 or 192 ZX3x64), export/import palette JSON, reset defaults; palette version invalidates ZX/C64 precomputed tables, lookup caches and dither `CachedPalette`s
+- **Keyframe thumbnails** in the Keyframes list (async lazy `FrameLoader`, up to 64×48, one request in flight, GL upload in main thread)
+- **Tooltips**: MonoDither all family parameters, Export scale/extra params/loglevel, GIF settings
+- **Label audit**: RGB checkboxes shortened to R/G/B with tooltips, `Rst`, wider default panels
+
+### Refactoring / build
+- Extracted `core/recent_files.*`, `export_queue.h`, `history.h`, `autosave.h`; `ProcContext` for workers
+- MSVC Release build warning-free (`C4005/C4390/C4996/LNK4217/LNK4044`): `MODULE_API_EXPORTS` for C++ TUs, scoped `_CRT_SECURE_NO_WARNINGS`, MinGW-only `--whole-archive`, no empty controlled statements
+
+### Packaging / tests / docs
+- Linux `.deb` release artifact (`packaging/linux/make_deb.sh`, workflow step and sha256 asset; depends on `libsdl2-2.0-0`, `libgtk-3-0`, `libgl1`)
+- Automated platform baseline recording retained in `release.yml` (`commit-baselines` job)
+- New CTest `cli_info` (14 tests total); README/README_ru/TODO/AGENTS/docs updated; release notes `docs/release-notes-5.9.3.md`
+
 ## 5.9.2 — Post-5.9.1 polish
 
 ### Improvements
