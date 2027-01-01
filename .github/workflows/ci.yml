@@ -3,14 +3,14 @@ name: CI
 on:
   push:
     branches:
-      - master
+      - main
       - develop
       - "feature/**"
       - "release/**"
       - "hotfix/**"
   pull_request:
     branches:
-      - master
+      - main
       - develop
   workflow_dispatch:
 
@@ -30,15 +30,15 @@ jobs:
             os: windows-latest
           - name: Linux x64 (Ubuntu 22.04)
             os: ubuntu-22.04
-          - name: macOS 15 arm64
-            os: macos-15
+          - name: macOS 15 x64
+            os: macos-15-intel
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
