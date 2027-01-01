@@ -131,6 +131,9 @@ CTest skip code 77 when ffmpeg is not available.
 * `pipe_workers` (`test_pipe_workers.py`) — `--pipe-workers 4` output matches
   the serial run (zx_filters / zx_dithers / zx_base).
 * `cli_info` (`test_cli_info.py`) — `--version` and `--help` without GUI.
+* `preview_selftest` (`--preview-selftest`) — async preview worker updates
+  output on a new source frame with ScalePos active (per-thread cache
+  invalidation, `gImageEpoch` refresh).
 
 ## Recording baselines for a new platform
 

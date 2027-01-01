@@ -1,6 +1,8 @@
-# TODO — текущий backlog img2spec_video (после релиза 5.9.4)
+# TODO — текущий backlog img2spec_video (после релиза 5.9.5)
 
-Вошло в 5.9.3/5.9.4: многопоточный `--pipe` (`--pipe-workers N`, `ProcContext` +
+5.9.5: фикс зависания превью видео при перемотке/Play в async-режиме
+(`gSourceVersion` в worker-потоке, `gImageEpoch` при применении результата,
+новый `preview_selftest`). Вошло в 5.9.3/5.9.4/5.9.5: многопоточный `--pipe` (`--pipe-workers N`, `ProcContext` +
 воркеры) и параллельный экспорт, асинхронный GUI-preview, точный ZX3x64
 lookup (5.22→2.81 мс/кадр), ScalePos fast-path/кэш ресемплинга, кастомные
 палитры (редактор + JSON), превью ключей, тултипы MonoDither/экспорта,
@@ -117,7 +119,7 @@ workflow, разбиение остальных панелей `main.cpp`, по�
 
 ## Проверки перед следующим релизом
 
-- `ctest --test-dir build -C Release --output-on-failure` — 14/14 зелёные.
+- `ctest --test-dir build -C Release --output-on-failure` — 15/15 зелёные.
 - `python tests/benchmark.py --runs 2 --frames 8` + `tests/check_benchmark.py`.
 - Ручной смоук: Scale/Pos, Undo/Redo (live и keyframes), пресеты, галереи,
       инспектор ячейки, видео/loop/очередь экспорта, A/B split, batch CLI.

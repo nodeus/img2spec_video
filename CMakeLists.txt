@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.7)
-project(Img2Spec VERSION 5.9.4 LANGUAGES C CXX)
+project(Img2Spec VERSION 5.9.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -232,7 +232,9 @@ if (BUILD_TESTING)
             COMMAND $<TARGET_FILE:img2spec_video> --cell-selftest)
     add_test(NAME autosave_selftest
             COMMAND $<TARGET_FILE:img2spec_video> --autosave-selftest)
-    set_tests_properties(history_selftest preset_selftest cell_selftest autosave_selftest PROPERTIES TIMEOUT 60)
+    add_test(NAME preview_selftest
+            COMMAND $<TARGET_FILE:img2spec_video> --preview-selftest)
+    set_tests_properties(history_selftest preset_selftest cell_selftest autosave_selftest preview_selftest PROPERTIES TIMEOUT 60)
     if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.12")
         find_package(Python3 COMPONENTS Interpreter)
         set(TEST_PYTHON "${Python3_EXECUTABLE}")

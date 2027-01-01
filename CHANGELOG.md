@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.9.5 — Fix frozen video preview in async mode
+
+### Fixes
+- **Video scrubbing / playback preview**: the async preview worker never bumped its thread-local `gSourceVersion`, so `ScalePosModifier`'s resample cache kept serving the first frame and the preview stayed frozen on scrubbing and Play. The worker now invalidates per-frame caches on every new source frame.
+- **Attribute/bitmap caches**: async preview now increments `gImageEpoch` when a result is applied, so `attr_bitm()` caches (ZX/C64) refresh together with the main preview.
+- **Regression test**: new `preview_selftest` (`--preview-selftest`, CTest) verifies two different source frames processed through the async worker produce different output with ScalePos active (15 CTest tests total).
+
+### Docs
+- Version bump to 5.9.5 (CMake, `PACKAGE_VERSION`, resource, README/README_ru, AGENTS, plan, TODO), `docs/release-notes-5.9.5.md`, tests/README entry for `preview_selftest`.
+
 ## 5.9.4 — Release packaging and CI fixes
 
 ### Fixes
