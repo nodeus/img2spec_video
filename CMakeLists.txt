@@ -63,6 +63,8 @@ set(SOURCES
         src/autosave.h
         src/keyframemanager.h
         src/exportmanager.h
+        src/keyframes_ui.h
+        src/export_ui.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
