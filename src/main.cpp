@@ -2336,6 +2336,14 @@ int main(int aParamc, char**aParams)
 	bool done = false;
 	if (!gSourceImageName)
 		generateimg();
+	if (uiSmoke)
+	{
+		// Exercise every docked window during the smoke run.
+		gWindowAttribBitmap = gWindowHistograms = gWindowModifierPalette = gWindowOptions = true;
+		gWindowZoomedOutput = gWindowZoomedModified = gWindowZoomedInput = true;
+		gWindowCellInspector = gWindowKeyframes = true;
+		gWindowAbout = gWindowHelp = true;
+	}
 	SDL_ShowWindow(window);
 
     // Main loop
