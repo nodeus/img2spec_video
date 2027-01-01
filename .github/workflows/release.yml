@@ -65,7 +65,13 @@ jobs:
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
-        run: brew install sdl2
+        run: |
+          curl -L --retry 3 -o SDL2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-2.30.10.tar.gz
+          tar xzf SDL2.tar.gz
+          cmake -S SDL2-2.30.10 -B sdl2build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/sdl2prefix" -DSDL_TEST=OFF -DSDL_STATIC=OFF -DSDL_SHARED=ON -DSDL_FRAMEWORK=OFF
+          cmake --build sdl2build --parallel
+          cmake --install sdl2build
+          echo "DYLD_LIBRARY_PATH=$PWD/sdl2prefix/lib" >> "$GITHUB_ENV"
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
@@ -88,7 +94,7 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix sdl2)"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/sdl2prefix" -DCMAKE_BUILD_RPATH="$PWD/sdl2prefix/lib"
           cmake --build build --parallel
 
       - name: Test (Windows)
