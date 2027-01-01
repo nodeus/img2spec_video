@@ -241,10 +241,11 @@ static void LD_FreePalette(CachedPalette *&pal)
 }
 
 static void LD_EnsurePalette(CachedPalette *&pal, char *devName, int devNameCap,
-	int &savedCount, int &savedMode, Device *dev, int mode)
+	int &savedCount, int &savedMode, unsigned int &savedVersion, Device *dev, int mode)
 {
 	int count = dev->palette_count();
 	bool same = (pal != 0 && savedMode == mode && savedCount == count &&
+		savedVersion == gPaletteVersion &&
 		strncmp(devName, dev->getname(), (size_t)devNameCap) == 0);
 	if (same)
 		return;
@@ -253,6 +254,7 @@ static void LD_EnsurePalette(CachedPalette *&pal, char *devName, int devNameCap,
 	devName[devNameCap - 1] = 0;
 	savedCount = count;
 	savedMode = mode;
+	savedVersion = gPaletteVersion;
 	BytePalette *bp = BytePalette_new((size_t)count);
 	for (int i = 0; i < count; i++)
 	{

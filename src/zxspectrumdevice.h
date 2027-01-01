@@ -34,11 +34,11 @@ int gSpeccyPalette[16 + 3 * 64]
 static short gSpecPalR[208], gSpecPalG[208], gSpecPalB[208];
 static short gSpecPalRG[208 * 2];
 static int gSpecPalIdx[208];
-static bool gSpecPalReady = false;
+static unsigned int gSpecPalReadyVersion = 0xFFFFFFFFu;
 
 static void ensure_spec_pal_tables()
 {
-	if (gSpecPalReady)
+	if (gSpecPalReadyVersion == gPaletteVersion)
 		return;
 	for (int i = 0; i < 208; i++)
 	{
@@ -50,7 +50,7 @@ static void ensure_spec_pal_tables()
 		gSpecPalRG[i * 2 + 1] = gSpecPalG[i];
 		gSpecPalIdx[i] = i;
 	}
-	gSpecPalReady = true;
+	gSpecPalReadyVersion = gPaletteVersion;
 }
 
 class ZXSpectrumDevice : public Device
@@ -115,8 +115,9 @@ public:
 		{
 			struct SpecCacheEntry { uint64_t key; int idx; };
 			static thread_local SpecCacheEntry s_cache[8192];
-			uint64_t key = ((uint64_t)(unsigned)first << 56) |
-				((uint64_t)(unsigned)count << 40) |
+			uint64_t key = ((uint64_t)(unsigned)first << 32) |
+				((uint64_t)(unsigned)count << 24) |
+				((uint64_t)(gPaletteVersion & 0xFFFFu) << 40) |
 				(uint64_t)((unsigned)r << 16 | (unsigned)g << 8 | (unsigned)b);
 			uint32_t slot = (uint32_t)((key * 11400714819323198485ull) >> 51) & 8191u;
 			if (s_cache[slot].key == key)

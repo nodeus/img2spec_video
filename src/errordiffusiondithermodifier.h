@@ -15,6 +15,7 @@ public:
 	CachedPalette *mPal;
 	char mPalDev[64];
 	int mPalCount, mPalMode;
+	unsigned int mPalVersion;
 	ColorImage *mImg;
 	int *mOut;
 	float *mWork;
@@ -69,6 +70,7 @@ public:
 		mPalDev[0] = 0;
 		mPalCount = -1;
 		mPalMode = -1;
+		mPalVersion = 0xFFFFFFFFu;
 		mImg = 0;
 		mOut = 0;
 		mWork = 0;
@@ -159,7 +161,7 @@ public:
 		bool mirror = (mDirection == 1 || mDirection == 3);
 		bool serpentine = (mDirection >= 2);
 		LD_FillColorImage(mImg, mWork, w, mirror, true);
-		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, gDevice, mCompare);
+		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, mPalVersion, gDevice, mCompare);
 
 		ErrorDiffusionMatrix *m = LD_ERRDIFF[mModel].fn();
 		error_diffusion_dither_color(mImg, m, mPal, serpentine, mOut);

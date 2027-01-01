@@ -50,6 +50,7 @@ PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассембл�
 - **Автосохранение** раз в 60 с при изменениях: в видео-режиме `<video>.autosave.isw` рядом с видео, иначе `<config>/img2spec_autosave.isw` (File → Recover autosave).
 - **Режимы превью**: `All | Original | Modified | Result | A/B` (A/B — перетаскиваемая граница Original/Result), сохраняется в workspace.
 - **Галереи dither** с превью: Ordered (43), Error Diffusion (19), Mono Dither (11 семейств); клик выбирает паттерн, параметрические ordered учитывают текущие Variable/Gradient.
+- **Palette editor**: редактирование цветов палитры устройства, экспорт/импорт палитры JSON, сброс к дефолту (с инвалидацией таблиц и кэшей dither).
 - **Инспектор ячейки** и тултипы в Zoomed-видах (ячейка/пиксель, RGB Result/Modified/Original, атрибут ZX, ink/paper/bright/flash); работает и на основных превью.
 - **Темы** Classic/Dark/Light и **масштаб UI** 0.75–2.0x (HiDPI) в Options.
 - Пользовательский конфиг-каталог (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): пресеты, автосейв, `imgui.ini`, crash log.

@@ -18,6 +18,7 @@ public:
 	CachedPalette *mPal;
 	char mPalDev[64];
 	int mPalCount, mPalMode;
+	unsigned int mPalVersion;
 	ColorImage *mImg;
 	int *mOut;
 	float *mWork;
@@ -91,6 +92,7 @@ public:
 		mPalDev[0] = 0;
 		mPalCount = -1;
 		mPalMode = -1;
+		mPalVersion = 0xFFFFFFFFu;
 		mImg = 0;
 		mOut = 0;
 		mWork = 0;
@@ -188,7 +190,7 @@ public:
 		memcpy(mWork, gBitmapProcFloat, sizeof(float) * n * 3);
 		LD_JitterFloat(mWork, n, mSigma, (unsigned int)mSeed, mJitter);
 		LD_FillColorImage(mImg, mWork, w, false, false);
-		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, gDevice, mCompare);
+		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, mPalVersion, gDevice, mCompare);
 
 		OrderedDitherMatrix *m = LD_GetOrdered(mMatrix, mVarStep, mGradSize, mGradA, mGradB, mGradC);
 		OrderedDitherMatrix *s = LD_ShiftOrdered(m, mXOfs, mYOfs);

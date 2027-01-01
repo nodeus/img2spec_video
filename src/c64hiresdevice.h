@@ -60,8 +60,8 @@ public:
 	{
 		static short sr[16], sg[16], sb[16];
 		static int idx_table[16];
-		static bool ready = false;
-		if (!ready)
+		static unsigned int readyVersion = 0xFFFFFFFFu;
+		if (readyVersion != gPaletteVersion)
 		{
 			for (int k = 0; k < 16; k++)
 			{
@@ -71,7 +71,7 @@ public:
 				sb[k] = (short)(p & 0xff);
 				idx_table[k] = k;
 			}
-			ready = true;
+			readyVersion = gPaletteVersion;
 		}
 		int i;
 		int r = (c >> 16) & 0xff;
