@@ -25,6 +25,8 @@ set(SOURCES
         src/core/cli.h
         src/core/convert.cpp
         src/core/convert.h
+        src/core/recent_files.cpp
+        src/core/recent_files.h
         src/video/video_decode.cpp
         src/video/video_decode.h
         src/video/frame_loader.cpp
