@@ -9,6 +9,7 @@
 - **Curve widget**: fixed out-of-bounds sentinel/insertion indexing when editing control points, safe zero-denominator `CurveValue`.
 - **libdither bridge**: null guards for palette/allocation failures in `LD_EnsurePalette`, galleries and modifier paths; `LD_GetOrdered` clamps gradient/variable params and falls back to Bayer 8x8 on `NULL`.
 - **Invalid device id**: clamped to 0 in snapshot deserialize/workspace load.
+- **`--pipe-workers`**: clamped to 1..64 in CLI parsing and `run_pipe_workers()` (huge values previously attempted to spawn that many threads).
 - **New test**: `params_selftest` (`--params-selftest`, CTest) covers malformed device options and extreme modifier parameters (17 CTest tests total).
 
 ### Docs
