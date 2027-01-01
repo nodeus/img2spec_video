@@ -44,7 +44,7 @@ jobs:
         run: |
           ref="${GITHUB_REF_NAME#v}"
           if [ -z "$ref" ] || [ "$ref" = "$GITHUB_REF_NAME" ]; then
-            ref="5.9.3"
+            ref="5.9.4"
           fi
           short="${ref%.*}"
           if [ "$short" = "$ref" ]; then short="$ref"; fi
@@ -76,7 +76,7 @@ jobs:
           Expand-Archive SDL2-devel.zip -DestinationPath sdl2
           $sdlDir = (Get-ChildItem sdl2 -Directory | Select-Object -First 1).FullName
           cmake -S . -B build -A x64 -DSDL2_DIR="$sdlDir\cmake"
-          cmake --build build --config Release --target img2spec_video
+          cmake --build build --config Release
           Copy-Item "$sdlDir\lib\x64\SDL2.dll" build\Release\
 
       - name: Build (Linux)

@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.9.4 — Release packaging and CI fixes
+
+### Fixes
+- **Linux CPack install**: `install(FILES readme.md ...)` now matches the actual lowercase repository filename (fixes `cmake_install.cmake:62` "cannot find README.md" on case-sensitive filesystems)
+- **Linux `.deb`**: `make_deb.sh` now packs `readme.md`, `README_ru.md`, `CHANGELOG.md` into `/usr/share/doc/img2spec_video` (previously README was skipped on Linux)
+- **Windows CI / Release**: build all targets instead of only `img2spec_video`, so `frame_loader_test` exists before CTest runs (fixes CTest "Not Run" for `frame_loader`)
+- **Release workflow**: default `workflow_dispatch` fallback version updated to 5.9.4
+
+### Docs
+- Version bump to 5.9.4 across CMake, `PACKAGE_VERSION`, Windows resource, README/README_ru, AGENTS, plan, TODO; added `docs/release-notes-5.9.4.md`; `docs/m6-release.md` notes updated for the `.deb` contents and packaging fixes
+
 ## 5.9.3 — Performance, custom palettes, previews and packaging
 
 ### Performance

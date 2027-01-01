@@ -13,7 +13,7 @@ trap 'rm -rf "$root"' EXIT
 
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/doc/img2spec_video"
 install -m 755 "$exe" "$root/usr/bin/img2spec_video"
-for f in README.md CHANGELOG.md; do
+for f in readme.md README_ru.md CHANGELOG.md; do
     if [ -f "$f" ]; then
         install -m 644 "$f" "$root/usr/share/doc/img2spec_video/$f"
     fi
