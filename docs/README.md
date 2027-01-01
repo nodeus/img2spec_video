@@ -1,6 +1,6 @@
 # Documentation index
 
-Current version: **5.9.8** (tag `v5.9.8`).
+Current version: **5.9.9** (tag `v5.9.9`).
 
 ## Milestone notes (historical, v5.9 → 5.9.0)
 
@@ -26,6 +26,7 @@ listed in `CHANGELOG.md` and the release notes below.
 - `release-notes-5.9.6.md` — Attribute/Bitmap refresh from async preview, video preview audio + mute option.
 - `release-notes-5.9.7.md` — crash fix when navigating to keyframes with degenerate ordered dither gradient matrices.
 - `release-notes-5.9.8.md` — parameter safety audit (device options, modifiers, Curve, libdither null guards, `params_selftest`).
+- `release-notes-5.9.9.md` — exact parallel `stbir` (`fast_resize.h`, `resize_selftest`), opt-in keyframe auto-capture, module refactor and dead-code cleanup.
 - `audit-params.md` — detailed parameter safety audit table (5.9.8).
 
 ## Related documentation

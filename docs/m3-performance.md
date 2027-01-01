@@ -2,7 +2,7 @@
 
 > Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
 
-> Актуальная версия проекта — **5.9.8** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.8.md`); этот документ остаётся историческим описанием этапа.
+> Актуальная версия проекта — **5.9.9** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.9.md`); этот документ остаётся историческим описанием этапа.
 
 M3 targets the per-frame processing cost of the pipe/video/export path. All
 optimizations are output-preserving: the 12 golden pipe cases, 4 CLI exports
