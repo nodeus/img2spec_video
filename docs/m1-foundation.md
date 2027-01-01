@@ -2,6 +2,8 @@
 
 > Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
 
+> Актуальная версия проекта — **5.9.6** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.6.md`); этот документ остаётся историческим описанием этапа.
+
 M1 extracts the OS-facing parts of the monolithic v5.9 entry point into small
 modules, moves the build to C++17 and removes SDL/OpenGL initialization from
 all non-GUI execution paths. Behaviour and output formats are unchanged: the

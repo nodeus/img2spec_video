@@ -10,7 +10,9 @@
 > `.app`/universal/codesign/notarization и AppImage требуют платформ/подписи;
 > P4 — batch/CLI, пресеты экспорта, очередь, A/B split, оценки, кастомные
 > палитры (редактор + JSON); 5.9.5 — фикс зависания async-превью видео
-> (`gSourceVersion` в worker, `gImageEpoch`, `preview_selftest`);
+> (`gSourceVersion` в worker, `gImageEpoch`, `preview_selftest`); 5.9.6 —
+> обновление Attribute/Bitmap из async-превью (`snapshot_preview_state`) и
+> звук видео (SDL2 audio + ffmpeg PCM, Mute video audio);
 > тесты — 15 CTest, все зелёные. Детали — в
 > `CHANGELOG.md` и `docs/release-notes-5.9.6.md`.
 
@@ -201,23 +203,21 @@
 
 ## Технический долг и тесты
 
-- [ ] Разбить `main.cpp` (~3000 строк): панели Image, Modifiers/Presets,
-      Keyframes, Options, Export, History — в отдельные модули по образцу
-      `platform/`, `video/`, `core/`; убрать дублирование `#ifdef _WIN32`.
-- [ ] Почистить предупреждения MSVC (`C4312` GLuint→ImTextureID, `C4244`,
-      `LNK4217`), мёртвый код и закомментированные блоки; убрать legacy
-      `gOptImagesDocked` из Config или явно документировать.
-- [ ] Инвентаризация тестов: `golden_pipe`, `cli_export`,
-      `keyframes_semantics`, `frame_loader`, `history_selftest`,
-      `preset_selftest`, `cell_selftest`, `autosave_selftest`,
-      `dither_determinism`, `ui_smoke`, `batch_cli`, `video_export_e2e`
-      (skip 77 без ffmpeg) — 12 CTest-тестов, все зелёные.
-- [ ] Обновить документацию:
-  - `README.md`/`README_ru.md`: убрать «GUI export only on Windows»,
-    устаревший раздел Visual Studio/v120;
-  - `CHANGELOG.md`: описать M0–M6 и будущий релиз; актуализировать
-    `TODO.md`/`AGENTS.md`;
-  - `tests/README.md`: новые тесты/бенчмарки.
+- [~] Разбить `main.cpp`: вынесены `core/cli.*`, `core/convert.*`,
+      `core/recent_files.*`, `platform/*`, `video/*`, `export_queue.h`,
+      `history.h`, `autosave.h`; остались панели Image, Modifiers/Presets,
+      Keyframes, Options, Export и дублирование `#ifdef _WIN32`.
+- [x] Почистить предупреждения MSVC: Release без C4005/C4390/C4996/LNK4217/
+      LNK4044; legacy `gOptImagesDocked` задокументирован в `AGENTS.md`.
+- [x] Инвентаризация тестов: `history_selftest`, `preset_selftest`,
+      `cell_selftest`, `autosave_selftest`, `preview_selftest`, `golden_pipe`,
+      `cli_export`, `keyframes_semantics`, `dither_determinism`, `ui_smoke`,
+      `batch_cli`, `video_export_e2e`, `frame_loader`, `pipe_workers`,
+      `cli_info` — 15 CTest-тестов, все зелёные.
+- [x] Обновить документацию: `README.md`/`README_ru.md` (актуальные версии,
+      фичи, CLI, видео/звук), `CHANGELOG.md` (5.9.0–5.9.6), `docs/README.md`
+      (индекс), `docs/m0`–`docs/m6` (пометка актуальной версии),
+      `TODO.md`/`AGENTS.md`/`tests/README.md`.
 
 ---
 

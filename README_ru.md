@@ -53,6 +53,7 @@ PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассембл�
 - **Palette editor**: редактирование цветов палитры устройства, экспорт/импорт палитры JSON, сброс к дефолту (с инвалидацией таблиц и кэшей dither).
 - Linux `.deb` в релизных артефактах (системные SDL2/GTK3; см. `packaging/linux/make_deb.sh`)
 - **Превью ключей**: миниатюры исходных кадров в списке окна Keyframes (асинхронно)
+- **Окно Attrib/bitmap** обновляется вместе с асинхронным превью (атрибуты и битмапы ZX/C64 копируются из worker-устройства)
 - **Инспектор ячейки** и тултипы в Zoomed-видах (ячейка/пиксель, RGB Result/Modified/Original, атрибут ZX, ink/paper/bright/flash); работает и на основных превью.
 - **Темы** Classic/Dark/Light и **масштаб UI** 0.75–2.0x (HiDPI) в Options.
 - Пользовательский конфиг-каталог (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): пресеты, автосейв, `imgui.ini`, crash log.

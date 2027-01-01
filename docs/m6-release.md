@@ -2,6 +2,8 @@
 
 > Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
 
+> Актуальная версия проекта — **5.9.6** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.6.md`); этот документ остаётся историческим описанием этапа.
+
 M6 adds reproducible packaging and release automation on top of the CMake
 build. Version remains **5.9** (`VERSION` in `src/main.cpp`); the package
 version is set in `CMakeLists.txt` (`CPACK_PACKAGE_VERSION_*`).
