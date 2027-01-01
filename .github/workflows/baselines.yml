@@ -20,16 +20,16 @@ jobs:
           - name: Linux x64
             os: ubuntu-22.04
             platform: linux
-          - name: macOS arm64
-            os: macos-15
+          - name: macOS x64
+            os: macos-15-intel
             platform: darwin
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -63,7 +63,7 @@ jobs:
           python3 tests/test_cli.py --exe build/img2spec_video
 
       - name: Upload manifests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: baselines-${{ matrix.platform }}
           path: |

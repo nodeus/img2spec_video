@@ -1,4 +1,4 @@
-# M6: Release packaging for Windows, Linux and macOS (v5.9)
+﻿# M6: Release packaging for Windows, Linux and macOS (v5.9)
 
 > Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
 
@@ -42,12 +42,12 @@ Triggered by tags `v*` (e.g. `git tag v5.9.0 && git push origin v5.9.0`) or
 manually via `workflow_dispatch`:
 
 1. Builds Release on **Windows x64**, **Linux x64 (Ubuntu 22.04)** and
-   **macOS 15 arm64** with the same dependency setup as `ci.yml`.
+   **macOS 15 x64** with the same dependency setup as `ci.yml`.
 2. Runs the full CTest suite (golden/CLI baseline or deterministic mode,
    keyframes, frame_loader, history_selftest) on each platform.
 3. Runs `cpack` and uploads `img2spec_video-5.9-win64.zip`,
    `img2spec_video-5.9-linux-x64.tar.gz`,
-   `img2spec_video-5.9-macos-arm64.zip` as workflow artifacts.
+   `img2spec_video-5.9-macos-x64.zip` as workflow artifacts.
 4. On a tag push, attaches the three archives to the GitHub Release and
    generates release notes.
 
