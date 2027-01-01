@@ -1,6 +1,6 @@
 # Image Spectrumizer 5.9.8
 
-![Screenshot](img2spec2.jpg)
+![Screenshot](img/img2spec-improved-main-window.png)
 
 GUI tool for converting images to ZX Spectrum and retro-platform formats, with **video processing**, **keyframe interpolation**, **CLI pipe mode** and **libdither-powered dithering** (19 error-diffusion kernels, 43 ordered matrices, 10 color-distance modes, mono dithering families).
 
