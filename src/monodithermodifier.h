@@ -216,7 +216,9 @@ public:
 			if (ImGui::Button("Reset##maskmode     ")) { gDirty = 1; mMaskMode = 0; } ImGui::SameLine();
 			ImGui::Text("Mask apply");
 			{ bool t = (mInvert != 0); if (ImGui::Checkbox("Invert mask", &t)) { mInvert = t ? 1 : 0; gDirty = 1; } }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Swap black and white mask values");
 			{ bool t = (mGamma != 0); if (ImGui::Checkbox("Linear gamma luma", &t)) { mGamma = t ? 1 : 0; gDirty = 1; } }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Use gamma-corrected luminance (recommended for video)");
 
 			switch (mFamily)
 			{
