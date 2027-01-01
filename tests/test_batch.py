@@ -74,11 +74,12 @@ def main() -> int:
         if r.returncode != 0:
             print("batch recursive failed:", r.stderr.decode("utf-8", errors="replace"), file=sys.stderr)
             return 1
-        names = sorted(p.name for p in rec_out.iterdir())
-        if len(names) != 3 or "sub_c.scr" not in names:
+        names = sorted(str(p.relative_to(rec_out)).replace("\\", "/")
+                       for p in rec_out.rglob("*") if p.is_file())
+        if names != ["a.scr", "b.scr", "nested/c.scr"]:
             print(f"unexpected recursive outputs: {names}", file=sys.stderr)
             return 1
-        print("PASS batch: scr/png, batch-stdin and recursive batch ok")
+        print("PASS batch: scr/png, batch-stdin and recursive batch (structure preserved) ok")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -210,7 +210,9 @@ public:
 				}
 			}
 
-			if (ImGui::Combo("##MaskMode  ", &mMaskMode, "Modulate (keep hue)\0Replace B/W\0")) { gDirty = 1; } ImGui::SameLine();
+			if (ImGui::Combo("##MaskMode  ", &mMaskMode, "Modulate (keep hue)\0Replace B/W\0")) { gDirty = 1; }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Modulate: shift brightness toward mask, keep hue\nReplace B/W: pull enabled channels toward black/white mask");
+			ImGui::SameLine();
 			if (ImGui::Button("Reset##maskmode     ")) { gDirty = 1; mMaskMode = 0; } ImGui::SameLine();
 			ImGui::Text("Mask apply");
 			{ bool t = (mInvert != 0); if (ImGui::Checkbox("Invert mask", &t)) { mInvert = t ? 1 : 0; gDirty = 1; } }

@@ -1772,15 +1772,23 @@ static int run_batch_convert(const std::string &inDir, const std::string &outDir
 	}
 	std::sort(files.begin(), files.end());
 	int ok = 0, failed = 0;
-	std::string prefix = recursive ? "sub_" : "";
+	std::filesystem::path outRoot = std::filesystem::u8path(outDir);
 	for (const auto &p : files)
 	{
 		std::string inPath = p.u8string();
 		std::string extLower = platform::path_extension_lower(inPath);
 		if (extLower == ".isw" || extLower == ".json")
 			continue;
-		std::string stem = prefix + p.stem().u8string();
-		std::string outPath = platform::path_join(outDir, stem + "." + ext);
+		// Recursive mode preserves the input folder structure under outDir.
+		std::filesystem::path relPath = recursive
+			? std::filesystem::relative(p, root, ec)
+			: std::filesystem::path(p.filename());
+		std::filesystem::path outFile = outRoot / relPath;
+		outFile.replace_extension(ext);
+		std::string outPath = outFile.u8string();
+		std::string outParent = outFile.parent_path().u8string();
+		if (!outParent.empty())
+			platform::ensure_dir(outParent);
 		if (!loadimg((char *)inPath.c_str()))
 		{
 			fprintf(stderr, "batch: failed to load '%s'\n", inPath.c_str());

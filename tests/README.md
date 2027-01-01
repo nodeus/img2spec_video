@@ -121,7 +121,8 @@ CTest skip code 77 when ffmpeg is not available.
   synthetic cursor on `legacy_v54.isw` and fails on ImGui ID conflicts; skips
   (77) without a display.
 * `batch_cli` (`test_batch.py`) — `--batch` folder conversion (`scr`/`png`),
-  `--batch-recursive`, and `--batch-stdin` JSON lines.
+  `--batch-recursive` (preserves subfolder structure), and `--batch-stdin`
+  JSON lines.
 * `video_export_e2e` (`test_video_export.py`) — ffmpeg decode → `--pipe` →
   libx264 encode, verifies frame count and `ffprobe` output; skips (77) without
   ffmpeg/ffprobe.
