@@ -68,6 +68,7 @@ set(SOURCES
         src/image_panel_ui.h
         src/windows_ui.h
         src/modifiers_panel_ui.h
+        src/preview_async.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
