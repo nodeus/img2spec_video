@@ -174,6 +174,8 @@ void load_video(const char *filename)
 	gVideoMode = true;
 	strcpy(gVideoFilename, filename);
 
+	recent_add(gVideoFilename);
+
 	// Load keyframe sidecar before the first frame so a key at frame 0 is
 	// applied to the initially displayed frame.
 	keyframe_load_sidecar();
