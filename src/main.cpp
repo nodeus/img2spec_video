@@ -82,19 +82,50 @@ Still, if you find it useful, great!
 #define DESERIALIZE(x) if (json_object_dotget_value(root, #x) != NULL) x = json_object_dotget_number(root, #x);
 
 
-char *gSourceImageName = 0;
-unsigned int *gSourceImageData = 0;
-int gSourceImageX = 0, gSourceImageY = 0;
+// ---------- Per-thread processing context (P2 refactor) ----------
+// All state touched while processing a frame lives here. The main thread uses
+// gMainProcContext; future --pipe workers allocate their own ProcContext and
+// set the thread-local gProcCtx, so frames can be processed in parallel
+// without touching the UI globals.
+class Device;
+class Modifier;
+struct ProcContext
+{
+	Device *device = 0;
+	Modifier *modifierRoot = 0;
+	Modifier *modifierApplyStack = 0;
+	char *sourceImageName = 0;
+	unsigned int *sourceImageData = 0;
+	int sourceImageX = 0, sourceImageY = 0;
+	int dirty = 1;
+	int dirtyPic = 0;
+	unsigned int bitmapOrig[1024 * 512] = {};
+	unsigned int bitmapProc[1024 * 512] = {};
+	unsigned int bitmapSpec[1024 * 512] = {};
+	float bitmapProcFloat[1024 * 512 * 3] = {};
+};
+static ProcContext gMainProcContext;
+thread_local ProcContext *gProcCtx = &gMainProcContext;
+
+#define gDevice (gProcCtx->device)
+#define gModifierRoot (gProcCtx->modifierRoot)
+#define gModifierApplyStack (gProcCtx->modifierApplyStack)
+#define gSourceImageName (gProcCtx->sourceImageName)
+#define gSourceImageData (gProcCtx->sourceImageData)
+#define gSourceImageX (gProcCtx->sourceImageX)
+#define gSourceImageY (gProcCtx->sourceImageY)
+#define gDirty (gProcCtx->dirty)
+#define gDirtyPic (gProcCtx->dirtyPic)
+#define gBitmapOrig (gProcCtx->bitmapOrig)
+#define gBitmapProc (gProcCtx->bitmapProc)
+#define gBitmapSpec (gProcCtx->bitmapSpec)
+#define gBitmapProcFloat (gProcCtx->bitmapProcFloat)
+
 int gSourceImageDate = 0;
 
 int float_to_color(float aR, float aG, float aB);
 void bitmap_to_float(unsigned int *aBitmap);
 void update_texture(GLuint aTexture, unsigned int *aBitmap);
-
-// Do we need to recalculate?
-int gDirty = 1;
-// Do we need to rescale etc?
-int gDirtyPic = 0;
 
 
 // used to avoid id collisions in ImGui
@@ -303,16 +334,11 @@ char gPipeDumpPngDir[MAX_PATH] = "";  // --dump-png dir for --pipe mode
 GLuint gTextureOrig, gTextureProc, gTextureSpec, gTextureAttr, gTextureAttr2, gTextureBitm;
 bool gGlTextureReady = false;  // true only after GUI initializes SDL/OpenGL
 
-// Bitmaps for the textures
-unsigned int gBitmapOrig[1024 * 512];
-unsigned int gBitmapProc[1024 * 512];
-unsigned int gBitmapSpec[1024 * 512];
+// Bitmaps for the textures (gBitmapOrig/Proc/Spec and gBitmapProcFloat live
+// in ProcContext above)
 unsigned int gBitmapAttr[1024 * 512];
 unsigned int gBitmapAttr2[1024 * 512];
 unsigned int gBitmapBitm[1024 * 512];
-
-// Floating point version of the processed bitmap, for processing
-float gBitmapProcFloat[1024 * 512 * 3];
 
 // Histogram arrays
 float gHistogramR[256];
@@ -326,10 +352,7 @@ float gHistCacheProcR[256], gHistCacheProcG[256], gHistCacheProcB[256];
 float gHistCacheSpecR[256], gHistCacheSpecG[256], gHistCacheSpecB[256];
 
 class Modifier;
-// Modifier stack
-Modifier *gModifierRoot = 0;
-// Modifiers are applied in reverse order
-Modifier *gModifierApplyStack = 0;
+// Modifier stack lives in ProcContext (gModifierRoot / gModifierApplyStack).
 
 enum MODIFIERS
 {
@@ -353,8 +376,6 @@ enum MODIFIERS
 #include "device.h"
 #include "imgui_utils.h"
 #include "modifier.h"
-
-Device *gDevice = 0;
 
 #include "zxspectrumdevice.h"
 #include "zx3x64device.h"
