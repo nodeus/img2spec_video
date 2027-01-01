@@ -248,12 +248,15 @@ if (BUILD_TESTING)
         add_test(NAME pipe_workers
                 COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pipe_workers.py"
                         --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME cli_info
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_info.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
         add_test(NAME video_export_e2e
                 COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_video_export.py"
                         --exe "$<TARGET_FILE:img2spec_video>")
         set_tests_properties(ui_smoke PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
         set_tests_properties(video_export_e2e PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
-        set_tests_properties(golden_pipe cli_export keyframes_semantics dither_determinism batch_cli pipe_workers PROPERTIES TIMEOUT 300)
+        set_tests_properties(golden_pipe cli_export keyframes_semantics dither_determinism batch_cli pipe_workers cli_info PROPERTIES TIMEOUT 300)
 
         # FrameLoader unit test (uses ffmpeg if available; skip code 77 otherwise)
         add_executable(frame_loader_test
