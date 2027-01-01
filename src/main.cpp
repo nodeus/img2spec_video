@@ -1093,6 +1093,10 @@ static void presets_ensure_builtin()
 	}
 }
 
+extern bool gKeyframesLoaded;
+extern int gVideoCurrentFrame;
+static void keyframe_upsert(int frame);
+
 static bool loadpreset_file(const char *FileName)
 {
 	if (!FileName) return false;
@@ -1112,7 +1116,10 @@ static bool loadpreset_file(const char *FileName)
 		deserialize_snapshot_from_json(root);
 		gDirty = 1;
 		gDirtyPic = 1;
-		history_note_change();
+		if (gVideoMode && gKeyframesLoaded)
+			keyframe_upsert(gVideoCurrentFrame); // preset applies to current keyframe
+		else
+			history_note_change();
 		fprintf(stderr, "DIAG: loadpreset() loaded '%s'\n", FileName);
 		ui_status_set(1, "Preset loaded: %s", platform::path_basename(FileName).c_str());
 		ok = true;
