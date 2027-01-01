@@ -82,7 +82,7 @@ Still, if you find it useful, great!
 #define VERSION "5.9"
 #endif
 #ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "5.9.7"
+#define PACKAGE_VERSION "5.9.8"
 #endif
 
 #define SERIALIZE(x) json_object_dotset_number(root, #x, x);
@@ -628,6 +628,8 @@ void deserialize_snapshot_from_json(JSON_Object *root)
 {
 	// Device
 	int deviceId = (int)json_object_dotget_number(root, "Config.gDeviceId");
+	if (deviceId < 0 || deviceId > 4)
+		deviceId = 0;
 	if (json_object_dotget_value(root, "Device.Name") != NULL)
 	{
 		delete gDevice;
@@ -753,6 +755,7 @@ void loadworkspace(char *aFilename = nullptr)
 				READCONFIG(gDeviceId);
 #pragma warning(default:4244; default:4800)
 #undef READCONFIG
+				if (gDeviceId < 0 || gDeviceId > 4) gDeviceId = 0;
 				deserialize_snapshot_from_json(root);
 				history_reset();
 				core::recent::add(FileName);
@@ -2447,6 +2450,118 @@ int main(int aParamc, char**aParams)
 			zx->cell_inspect(999, 0, 0, ibuf, sizeof(ibuf));
 			if (!strstr(ibuf, "Hover a cell")) { fprintf(stderr, "FAIL cell: invalid cell text\n"); return 1; }
 			fprintf(stderr, "PASS cell: inspector attributes and cell_height ok\n");
+			return 0;
+		}
+	}
+
+	// Hidden parameter-sanity self-test (CTest params_selftest): malformed
+	// device options and out-of-range modifier parameters must be clamped.
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--params-selftest") == 0)
+		{
+			const char *badZx =
+				"{\"Config\":{\"gDeviceId\":999},\"Device\":{\"Name\":\"ZXSpectrum\","
+				"\"mOptCellSize\":-5,\"mOptWidthCells\":99999,\"mOptHeightCells\":-7,"
+				"\"mOptPaper\":999,\"mOptEmptyCellInkColor\":999,\"mOptConversionMode\":999,"
+				"\"mOptAttribOrder\":999,\"mOptBright\":1e30,\"mOptPivotBias\":-1e30},\"Stack\":{}}";
+			JSON_Value *v = json_parse_string(badZx);
+			JSON_Object *o = v ? json_value_get_object(v) : NULL;
+			if (!o) { fprintf(stderr, "FAIL params: bad zx json\n"); return 1; }
+			deserialize_snapshot_from_json(o);
+			json_value_free(v);
+			ZXSpectrumDevice *zx = dynamic_cast<ZXSpectrumDevice*>(gDevice);
+			if (gDeviceId != 0 || !zx || zx->mXRes < 8 || zx->mXRes > 1024 ||
+				zx->mYRes < 8 || zx->mYRes > 512 || zx->mOptCellSize != 0 ||
+				zx->mOptPaper != 8 || zx->mOptEmptyCellInkColor != 7 ||
+				zx->mOptConversionMode != 3 || zx->mOptAttribOrder != 1)
+			{
+				fprintf(stderr, "FAIL params: zx device options not clamped (dev=%d %dx%d)\n",
+					gDeviceId, gDevice ? gDevice->mXRes : 0, gDevice ? gDevice->mYRes : 0);
+				return 1;
+			}
+			const char *badC64 =
+				"{\"Config\":{\"gDeviceId\":3},\"Device\":{\"Name\":\"C64Hires\","
+				"\"mOptCellSize\":99,\"mOptWidthCells\":-999,\"mOptHeightCells\":99999,"
+				"\"mOptPaper\":999,\"mOptAttribOrder\":99},\"Stack\":{}}";
+			v = json_parse_string(badC64);
+			o = v ? json_value_get_object(v) : NULL;
+			if (!o) { fprintf(stderr, "FAIL params: bad c64 json\n"); return 1; }
+			deserialize_snapshot_from_json(o);
+			json_value_free(v);
+			if (gDeviceId != 3 || !gDevice || gDevice->mXRes < 8 || gDevice->mXRes > 1024 ||
+				gDevice->mYRes < 8 || gDevice->mYRes > 512)
+			{
+				fprintf(stderr, "FAIL params: c64 device options not clamped\n");
+				return 1;
+			}
+
+			// Modifier parameter stress: all of these must clamp/guard safely.
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			gDeviceId = 0;
+			int n = gDevice->mXRes * gDevice->mYRes;
+			for (int i = 0; i < n; i++) gBitmapOrig[i] = 0xff804020u;
+			if (gSourceImageData) { free(gSourceImageData); gSourceImageData = 0; }
+			gSourceImageX = 64;
+			gSourceImageY = 48;
+			gSourceImageData = (unsigned int *)malloc((size_t)gSourceImageX * gSourceImageY * 4);
+			for (int i = 0; i < gSourceImageX * gSourceImageY; i++) gSourceImageData[i] = 0xff804020u;
+			gSourceVersion++;
+			QuantizeModifier *q = new QuantizeModifier;
+			q->mLevels = 1000;
+			q->mScale = -100.0f;
+			q->mRange = -5.0f;
+			addModifier(q);
+			BlurModifier *bl = new BlurModifier;
+			bl->mAreaX = -10;
+			bl->mAreaY = 100000;
+			addModifier(bl);
+			MinmaxModifier *mm = new MinmaxModifier;
+			mm->mAreaX = -10;
+			mm->mAreaY = 100000;
+			addModifier(mm);
+			ScalePosModifier *sp = new ScalePosModifier;
+			sp->mScale = 1e9f;
+			sp->mX = 2000000000;
+			sp->mY = -2000000000;
+			addModifier(sp);
+			CurveModifier *cv = new CurveModifier;
+			cv->mPoints[0].x = 0.0f; cv->mPoints[0].y = 0.0f;
+			cv->mPoints[1].x = 0.0f; cv->mPoints[1].y = 1.0f; // duplicate x (denom 0)
+			cv->mPoints[2].x = 1.0f; cv->mPoints[2].y = 0.0f;
+			cv->mPoints[3].x = -1.0f;
+			addModifier(cv);
+			gDirty = 1;
+			gDirtyPic = 1;
+			process_image();
+			gDevice->filter();
+
+			// Degenerate ordered/mono gradients with huge gradient size.
+			clear_modifiers();
+			OrderedDitherModifier *od = new OrderedDitherModifier;
+			od->mMatrix = LD_ORDERED_FIXED + 2;
+			od->mGradSize = 1000000;
+			od->mGradA = 0.0f; od->mGradB = 0.0f; od->mGradC = 1e30f;
+			od->mVarStep = 1000000;
+			od->mXOfs = 1000000; od->mYOfs = -1000000;
+			addModifier(od);
+			MonoDitherModifier *md = new MonoDitherModifier;
+			md->mFamily = 10;
+			md->mOrdMatrix = 999;
+			md->mOrdGradSize = -50;
+			md->mOrdGradA = -1e30f; md->mOrdGradB = 1e30f; md->mOrdGradC = 1e30f;
+			addModifier(md);
+			gDirty = 1;
+			gDirtyPic = 1;
+			process_image();
+			gDevice->filter();
+
+			clear_modifiers();
+			free(gSourceImageData);
+			gSourceImageData = 0;
+			fprintf(stderr, "PASS params: device/modifier parameters clamped safely\n");
 			return 0;
 		}
 	}

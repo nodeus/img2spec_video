@@ -2,7 +2,7 @@
 
 > Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
 
-> Актуальная версия проекта — **5.9.7** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.7.md`); этот документ остаётся историческим описанием этапа.
+> Актуальная версия проекта — **5.9.8** (см. `CHANGELOG.md` и `docs/release-notes-5.9.0.md` … `docs/release-notes-5.9.8.md`); этот документ остаётся историческим описанием этапа.
 
 This increment starts M5 with two workflow features and fixes a long-standing
 Scale/Position bug discovered during UI testing.

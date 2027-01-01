@@ -65,6 +65,21 @@ public:
 		if (mMatrix > LD_ORDERED_COUNT - 1) mMatrix = LD_ORDERED_COUNT - 1;
 		if (mCompare < 0) mCompare = 0;
 		if (mCompare > LD_COMPARE_COUNT - 1) mCompare = LD_COMPARE_COUNT - 1;
+		if (mXOfs < 0) mXOfs = 0;
+		if (mXOfs > 32) mXOfs = 32;
+		if (mYOfs < 0) mYOfs = 0;
+		if (mYOfs > 32) mYOfs = 32;
+		if (mVarStep < 0) mVarStep = 0;
+		if (mVarStep > 100) mVarStep = 100;
+		if (mGradSize < 2) mGradSize = 2;
+		if (mGradSize > 64) mGradSize = 64;
+		mGradA = (float)LD_ClampD(mGradA, 0.0, 1.0);
+		mGradB = (float)LD_ClampD(mGradB, 0.0, 1.0);
+		mGradC = (float)LD_ClampD(mGradC, 0.0, 100.0);
+		mV = (float)LD_ClampD(mV, 0.0, 2.0);
+		mSigma = (float)LD_ClampD(mSigma, 0.0, 0.2);
+		if (mSeed < 0) mSeed = 0;
+		if (mSeed > 9999) mSeed = 9999;
 	}
 
 	virtual int gettype()
@@ -190,7 +205,11 @@ public:
 		memcpy(mWork, gBitmapProcFloat, sizeof(float) * n * 3);
 		LD_JitterFloat(mWork, n, mSigma, (unsigned int)mSeed, mJitter);
 		LD_FillColorImage(mImg, mWork, w, false, false);
+		if (!mImg || !mOut)
+			return;
 		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, mPalVersion, gDevice, mCompare);
+		if (!mPal)
+			return;
 
 		OrderedDitherMatrix *m = LD_GetOrdered(mMatrix, mVarStep, mGradSize, mGradA, mGradB, mGradC);
 		if (!m)

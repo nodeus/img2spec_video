@@ -1,4 +1,4 @@
-// dither_gallery.h — pattern gallery with live thumbnails for Ordered Dither
+﻿// dither_gallery.h — pattern gallery with live thumbnails for Ordered Dither
 // and Error Diffusion Dither (M5). Builds a small atlas texture by running each
 // libdither kernel on a 64x40 grayscale ramp with the current device palette
 // and comparison mode; the modifier UI draws clickable preview cells from it.
@@ -67,24 +67,29 @@ static void LD_GalleryBuildMono(LDGalleryCache *c, unsigned char *pixels, int at
 		case 1: grid_dither(img, 4, 4, 0, false, out); break;
 		case 2: {
 			TilePattern *p = LD_PATTERNS[0]();
-			pattern_dither(img, p, out);
-			TilePattern_free(p);
+			if (p)
+			{
+				pattern_dither(img, p, out);
+				TilePattern_free(p);
+			}
 			break;
 		}
 		case 3: {
 			DotDiffusionMatrix *d = LD_DOTDIFFS[0]();
 			DotClassMatrix *cm = LD_DOTCLASS[1]();
-			dot_diffusion_dither(img, d, cm, out);
-			DotDiffusionMatrix_free(d);
-			DotClassMatrix_free(cm);
+			if (d && cm)
+				dot_diffusion_dither(img, d, cm, out);
+			if (d) DotDiffusionMatrix_free(d);
+			if (cm) DotClassMatrix_free(cm);
 			break;
 		}
 		case 4: {
 			DotClassMatrix *cm = get_dotlippens_class_matrix();
 			DotLippensCoefficients *k = LD_LIPPENS[0]();
-			dotlippens_dither(img, cm, k, out);
-			DotClassMatrix_free(cm);
-			DotLippensCoefficients_free(k);
+			if (cm && k)
+				dotlippens_dither(img, cm, k, out);
+			if (cm) DotClassMatrix_free(cm);
+			if (k) DotLippensCoefficients_free(k);
 			break;
 		}
 		case 5: variable_error_diffusion_dither(img, Ostromoukhov, true, out); break;
@@ -92,20 +97,29 @@ static void LD_GalleryBuildMono(LDGalleryCache *c, unsigned char *pixels, int at
 		case 7: kallebach_dither(img, false, out); break;
 		case 8: {
 			RiemersmaCurve *cv = LD_CURVES[0]();
-			riemersma_dither(img, cv, false, out);
-			RiemersmaCurve_free(cv);
+			if (cv)
+			{
+				riemersma_dither(img, cv, false, out);
+				RiemersmaCurve_free(cv);
+			}
 			break;
 		}
 		case 9: {
 			ErrorDiffusionMatrix *m = LD_ERRDIFF[0].fn();
-			error_diffusion_dither(img, m, true, 0.0, out);
-			ErrorDiffusionMatrix_free(m);
+			if (m)
+			{
+				error_diffusion_dither(img, m, true, 0.0, out);
+				ErrorDiffusionMatrix_free(m);
+			}
 			break;
 		}
 		default: {
 			OrderedDitherMatrix *m = LD_GetOrdered(3, 30, 8, 0.5, 0.5, 50.0);
-			ordered_dither(img, m, 0.0, out);
-			OrderedDitherMatrix_free(m);
+			if (m)
+			{
+				ordered_dither(img, m, 0.0, out);
+				OrderedDitherMatrix_free(m);
+			}
 			break;
 		}
 		}
@@ -173,7 +187,7 @@ static void LD_GalleryBuild(int kind, int compare, int varStep, int gradSize, fl
 	LD_EnsurePalette(pal, devName, 64, palCount, palMode, palVersion, gDevice, compare);
 
 	int *out = (int *)malloc((size_t)cellW * cellH * sizeof(int));
-	if (out)
+	if (out && pal)
 	{
 		for (int i = 0; i < c->count; i++)
 		{
