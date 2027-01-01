@@ -77,6 +77,7 @@ Still, if you find it useful, great!
 
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
 #include "stb_image_resize.h"
+#include "fast_resize.h"
 
 #ifndef VERSION
 #define VERSION "5.9"
@@ -1581,6 +1582,52 @@ int main(int aParamc, char**aParams)
 			zx->cell_inspect(999, 0, 0, ibuf, sizeof(ibuf));
 			if (!strstr(ibuf, "Hover a cell")) { fprintf(stderr, "FAIL cell: invalid cell text\n"); return 1; }
 			fprintf(stderr, "PASS cell: inspector attributes and cell_height ok\n");
+			return 0;
+		}
+	}
+
+	// Hidden fast-resize self-test (CTest resize_selftest): parallel downscale
+	// must be byte-identical to stbir_resize_uint8 across dimensions/scales.
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--resize-selftest") == 0)
+		{
+			struct Case { int iw, ih, ow, oh; };
+			const Case cases[] = {
+				{320,200,240,150}, {256,192,128,96}, {256,192,100,75},
+				{333,211,200,150}, {100,200,200,150}, {64,64,32,32},
+				{63,201,150,100}, {320,200,320,150}, {320,200,319,199},
+				{17,5,9,3}, {1,1,1,1}, {1000,3,500,2}, {257,193,130,97}
+			};
+			unsigned int seed = 123456789u;
+			for (size_t ci = 0; ci < sizeof(cases)/sizeof(cases[0]); ci++)
+			{
+				const Case &c = cases[ci];
+				size_t inN = (size_t)c.iw * c.ih * 4;
+				size_t outN = (size_t)c.ow * c.oh * 4;
+				std::vector<unsigned char> in(inN), a(outN), b(outN);
+				for (size_t i = 0; i < inN; i++)
+				{
+					seed = seed * 1664525u + 1013904223u;
+					in[i] = (unsigned char)(seed >> 24);
+				}
+				if (!stbir_resize_uint8(in.data(), c.iw, c.ih, 0, a.data(), c.ow, c.oh, 0, 4))
+				{
+					fprintf(stderr, "FAIL resize: reference resize failed for %dx%d -> %dx%d\n", c.iw, c.ih, c.ow, c.oh);
+					return 1;
+				}
+				if (!fast_stbir_resize_uint8(in.data(), c.iw, c.ih, 0, b.data(), c.ow, c.oh, 0, 4))
+				{
+					fprintf(stderr, "FAIL resize: fast path declined %dx%d -> %dx%d\n", c.iw, c.ih, c.ow, c.oh);
+					return 1;
+				}
+				if (memcmp(a.data(), b.data(), outN) != 0)
+				{
+					fprintf(stderr, "FAIL resize: mismatch for %dx%d -> %dx%d\n", c.iw, c.ih, c.ow, c.oh);
+					return 1;
+				}
+			}
+			fprintf(stderr, "PASS resize: parallel downscale is byte-identical to stbir_resize_uint8\n");
 			return 0;
 		}
 	}

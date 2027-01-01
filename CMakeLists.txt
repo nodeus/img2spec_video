@@ -74,6 +74,7 @@ set(SOURCES
         src/batch_cli.h
         src/ui_chrome.h
         src/modifier_ui.h
+        src/fast_resize.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
@@ -251,7 +252,9 @@ if (BUILD_TESTING)
             COMMAND $<TARGET_FILE:img2spec_video> --ordered-selftest)
     add_test(NAME params_selftest
             COMMAND $<TARGET_FILE:img2spec_video> --params-selftest)
-    set_tests_properties(history_selftest preset_selftest cell_selftest autosave_selftest preview_selftest ordered_selftest params_selftest PROPERTIES TIMEOUT 60)
+    add_test(NAME resize_selftest
+            COMMAND $<TARGET_FILE:img2spec_video> --resize-selftest)
+    set_tests_properties(history_selftest preset_selftest cell_selftest autosave_selftest preview_selftest ordered_selftest params_selftest resize_selftest PROPERTIES TIMEOUT 60)
     if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.12")
         find_package(Python3 COMPONENTS Interpreter)
         set(TEST_PYTHON "${Python3_EXECUTABLE}")

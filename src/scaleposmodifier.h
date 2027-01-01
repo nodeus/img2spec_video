@@ -147,9 +147,14 @@ public:
 			{
 				if (mHQ && !(w == gSourceImageX && h == gSourceImageY))
 				{
-					stbir_resize_uint8(
+					if (!fast_stbir_resize_uint8(
 						(unsigned char*)gSourceImageData, gSourceImageX, gSourceImageY, 0,
-						(unsigned char*)temp, w, h, 0, 4);
+						(unsigned char*)temp, w, h, 0, 4))
+					{
+						stbir_resize_uint8(
+							(unsigned char*)gSourceImageData, gSourceImageX, gSourceImageY, 0,
+							(unsigned char*)temp, w, h, 0, 4);
+					}
 				}
 				else
 				{
