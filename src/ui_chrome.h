@@ -2,6 +2,18 @@
 // Extracted from main.cpp.
 #pragma once
 
+static void apply_window_topmost(SDL_SysWMinfo &wminfo)
+{
+#ifdef _WIN32
+	if (gOptTopmost)
+		SetWindowPos(wminfo.info.win.window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	else
+		SetWindowPos(wminfo.info.win.window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#else
+	(void)wminfo;
+#endif
+}
+
 static void apply_ui_style()
 {
 	ImGuiStyle st = ImGuiStyle();

@@ -71,6 +71,13 @@ static LONG WINAPI exportVectoredHandler(EXCEPTION_POINTERS *ep)
 }
 #endif
 
+static void export_install_crash_handler()
+{
+#ifdef _WIN32
+	AddVectoredExceptionHandler(0, exportVectoredHandler);
+#endif
+}
+
 static std::string export_temp_path(const char* name)
 {
 	std::string tempDir = platform::path_join(gStartupCwd, "temp");

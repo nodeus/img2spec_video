@@ -974,6 +974,8 @@ static bool keyframe_live_differs_from_key(int frame)
 
 #include "selftests.h"
 
+#include "main_loop_helpers.h"
+
 int main(int aParamc, char**aParams)
 {
 	SDL_SysWMinfo wminfo;
@@ -1022,16 +1024,14 @@ int main(int aParamc, char**aParams)
 		}
 	}
 
-#ifdef _WIN32
-	AddVectoredExceptionHandler(0, exportVectoredHandler);
-#endif
+	export_install_crash_handler();
 
 	gDevice = new ZXSpectrumDevice;
 
 	// Auto-load conv.isw if present in startup directory
 	char convPath[MAX_PATH];
 	_snprintf(convPath, MAX_PATH, "%s" PATH_SEP "conv.isw", gStartupCwd);
-	if (GetFileAttributesA(convPath) != INVALID_FILE_ATTRIBUTES)
+	if (platform::file_exists(convPath))
 	{
 		fprintf(stderr, "DIAG: main() auto-loading '%s'\n", convPath);
 		loadworkspace(convPath);
@@ -1287,8 +1287,7 @@ int main(int aParamc, char**aParams)
         ImGui::DockSpaceOverViewport(s_dockSpaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
 
 		// Undo/Redo keyboard shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z).
-		static bool s_histSkipNextNote = false;
-		bool histReqUndo = false, histReqRedo = false;
+			bool histReqUndo = false, histReqRedo = false;
 		bool kfReqUndo = false, kfReqRedo = false;
 		bool keyframeMode = (gVideoMode && gKeyframesLoaded);
 		bool historyAvailable = !keyframeMode;
@@ -1556,129 +1555,15 @@ int main(int aParamc, char**aParams)
 				generateimg();
 		}
 
-		if (gVideoExportActive)
-			poll_video_export();
-		if (gExportQueueRunning && !gVideoExportActive && !gExportRunning)
-		{
-			if (!gExportQueue.empty())
-			{
-				ExportQueueJob job = gExportQueue.front();
-				gExportQueue.erase(gExportQueue.begin());
-				export_apply_job(job);
-				export_clamp_range();
-				start_video_export();
-			}
-			else
-				gExportQueueRunning = false;
-		}
+		main_loop_export_tick();
 
-		// Undo/Redo history: record debounced edits from UI/menu changes.
-		if (s_histSkipNextNote)
-		{
-			s_histSkipNextNote = false;
-			history_set_baseline();
-		}
-		else if (gDirty && !(gVideoMode && gKeyframesLoaded))
-		{
-			history_note_change();
-		}
-		else if (gDirty)
-		{
-			// Keyframe mode: edits belong to the current keyframe, not history.
-			s_histSkipNextNote = true;
-		}
-		if (s_histPending && SDL_GetTicks() - s_histLastEditTick >= kHistDebounceMs)
-			history_commit_pending();
+		main_loop_history_tick();
 
-		if (gDirty)
-		{
-			bool asyncOk = (gOptAsyncPreview != 0) && gSourceImageData && gSourceImageX > 0 && gSourceImageY > 0 &&
-				!gVideoExportActive && !gExportRunning;
-			if (asyncOk)
-			{
-				preview_async_submit();
-				gDirty = 0;
-				gDirtyPic = 0;
-			}
-			else
-			{
-				Uint64 t0 = SDL_GetPerformanceCounter();
-				process_image();
-				gDevice->filter();
-				gImageEpoch++;
-				Uint64 t1 = SDL_GetPerformanceCounter();
-				Uint64 freq = SDL_GetPerformanceFrequency();
-				if (freq > 0)
-					gLastProcessMs = (float)((double)(t1 - t0) * 1000.0 / (double)freq);
+		main_loop_dirty_preview(wminfo);
 
-				update_texture(gTextureProc, gBitmapProc);
-				update_texture(gTextureSpec, gBitmapSpec);
+		main_loop_periodic();
 
-				gDirty = 0;
-				gDirtyPic = 0;
-			}
-
-#ifdef _WIN32
-			if (gOptTopmost)
-				SetWindowPos(wminfo.info.win.window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-			else
-				SetWindowPos(wminfo.info.win.window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-#endif
-				
-		}
-
-		preview_async_poll();
-		keyframe_thumbs_poll();
-
-		// Debounced keyframe sidecar write: flush ~500ms after the last change (2.3)
-		if (gKeyframesSidecarDirty && SDL_GetTicks() - gKeyframesSidecarLastChange >= 500)
-			keyframe_flush_sidecar();
-
-		// Periodic workspace autosave (M5)
-		{
-			Uint32 now = SDL_GetTicks();
-			if (s_autosaveDirty && s_autosaveLastTick == 0)
-				s_autosaveLastTick = now;
-			if (gOptAutosave && s_autosaveDirty && !gVideoExportActive
-				&& now - s_autosaveLastTick >= kAutosaveIntervalMs)
-			{
-				char ap[MAX_PATH];
-				autosave_path(ap, sizeof(ap));
-				if (saveworkspace_to(ap))
-				{
-					s_autosaveDirty = false;
-					s_autosaveLastTick = 0;
-				}
-				else
-					s_autosaveLastTick = now;
-			}
-		}
-
-        // Unsaved changes prompt before quitting.
-        if (s_quitRequested)
-        {
-            s_quitRequested = false;
-            ImGui::OpenPopup("Unsaved changes##quit");
-        }
-        if (ImGui::BeginPopupModal("Unsaved changes##quit", NULL, ImGuiWindowFlags_AlwaysAutoResize))
-        {
-            ImGui::TextUnformatted("The workspace has unsaved changes.");
-            if (ImGui::Button("Save"))
-            {
-                saveworkspace();
-                if (!s_workspaceDirty) { done = true; ImGui::CloseCurrentPopup(); }
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Discard"))
-            {
-                done = true;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel"))
-                ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }
+        main_loop_unsaved_prompt(done);
 
         // Rendering
         glViewport(0, 0, (int)ImGui::GetIO().DisplaySize.x, (int)ImGui::GetIO().DisplaySize.y);
@@ -1697,55 +1582,7 @@ int main(int aParamc, char**aParams)
         }
         ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
 
-        // Queue pending scrub request (outside ImGui render pass). The actual
-        // ffmpeg decode runs on the FrameLoader worker thread; completed
-        // frames are applied by poll_video_frame() without blocking the UI.
-        if (gVideoPendingFrame >= 0)
-        {
-            int seekFrame = gVideoPendingFrame;
-            request_video_frame(seekFrame);
-            gVideoPendingFrame = -1;
-            if (gVideoPlaying)
-            {
-                video_audio_restart_at(seekFrame);
-                gAudioWasWant = gAudioShouldPlay;
-            }
-        }
-        bool dirtyBeforePoll = (gDirty != 0);
-        poll_video_frame();
-        if (!dirtyBeforePoll && gDirty)
-            s_histSkipNextNote = true;  // frame/keyframe apply, not a user edit
-
-        // Video playback: auto-advance frames at the video's FPS. Only issue
-        // the next request when the previous frame has arrived, so a slow
-        // decode slows playback instead of flooding/skipping frames.
-        if (gVideoMode && gVideoPlaying && !gVideoExportActive && !gExportRunning
-            && !gVideoRequestInFlight)
-        {
-            Uint32 now = SDL_GetTicks();
-            Uint32 frameMs = (gVideoFps > 0.0) ? (Uint32)(1000.0 / gVideoFps) : 40;
-            if (now - gVideoPlayLastTick >= frameMs)
-            {
-                gVideoPlayLastTick = now;
-                int next = gVideoCurrentFrame + 1;
-                int playEnd = (gVideoTotalFrames > 1) ? gVideoTotalFrames - 1 : 0;
-                if (gVideoExportOut >= 0 && gVideoExportOut < gVideoTotalFrames)
-                    playEnd = gVideoExportOut;
-                if (next <= playEnd)
-                    request_video_frame(next);
-                else if (gOptVideoLoop)
-                {
-                    int loopStart = (gVideoExportIn >= 0 && gVideoExportIn <= playEnd) ? gVideoExportIn : 0;
-                    request_video_frame(loopStart);
-                    video_audio_restart_at(loopStart);
-                    gAudioWasWant = gAudioShouldPlay;
-                }
-                else
-                    gVideoPlaying = false;
-            }
-        }
-
-        video_audio_sync();
+        main_loop_video_tick();
         SDL_GL_SwapWindow(window);
         if (uiSmoke)
         {
