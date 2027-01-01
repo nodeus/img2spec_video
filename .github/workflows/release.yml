@@ -20,14 +20,17 @@ jobs:
         include:
           - name: Windows x64
             os: windows-latest
+            platform: win32
             suffix: win64.zip
             archive_glob: "*.zip"
           - name: Linux x64
             os: ubuntu-22.04
+            platform: linux
             suffix: linux-x64.tar.gz
             archive_glob: "*.tar.gz"
           - name: macOS arm64
             os: macos-15
+            platform: darwin
             suffix: macos-arm64.zip
             archive_glob: "*.zip"
 
@@ -96,6 +99,21 @@ jobs:
         if: runner.os != 'Windows'
         run: ctest --test-dir build --output-on-failure
 
+      - name: Record platform baselines (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          python3 tests/test_golden.py --exe build/img2spec_video --update
+          python3 tests/test_cli.py --exe build/img2spec_video --update
+
+      - name: Upload platform baselines
+        if: runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: baselines-${{ matrix.platform }}
+          path: |
+            tests/golden_manifest.json
+            tests/cli_manifest.json
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -144,3 +162,51 @@ jobs:
             ${{ env.ASSET }}
             ${{ env.ASSET_SHA }}
           generate_release_notes: true
+
+  commit-baselines:
+    name: Commit linux/darwin baselines
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+
+      - name: Download platform baselines
+        uses: actions/download-artifact@v4
+        with:
+          path: baseline-artifacts
+
+      - name: Merge baselines into manifests
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ("golden_manifest.json", "cli_manifest.json"):
+              target = Path("tests") / name
+              base = json.loads(target.read_text(encoding="utf-8"))
+              for plat in ("linux", "darwin"):
+                  p = Path("baseline-artifacts") / f"baselines-{plat}" / "tests" / name
+                  if not p.exists():
+                      continue
+                  data = json.loads(p.read_text(encoding="utf-8"))
+                  if plat in data.get("baselines", {}):
+                      base.setdefault("baselines", {})[plat] = data["baselines"][plat]
+              target.write_text(json.dumps(base, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Commit and push baselines
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tests/golden_manifest.json tests/cli_manifest.json
+          if git diff --cached --quiet; then
+            echo "Baselines unchanged"
+            exit 0
+          fi
+          git commit -m "test: auto-record linux/darwin baselines from release ${GITHUB_REF_NAME}"
+          git push origin HEAD:develop

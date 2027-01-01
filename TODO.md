@@ -26,11 +26,11 @@ lookup (нужны бенчмарки/риск golden); P3 — прогон base
 
 ## P3 — платформы и релиз
 
-- [ ] **Baseline-манифесты `linux`/`darwin`**: выполнить
-      `python3 tests/test_golden.py --exe build/img2spec_video --update` и
-      `python3 tests/test_cli.py --exe build/img2spec_video --update` на
-      Ubuntu/macOS, закоммитить секции манифестов (сейчас CI в
-      deterministic-режиме).
+- [~] **Baseline-манифесты `linux`/`darwin`**: в `release.yml` добавлена
+      авто-запись (`setup-linux/macOS` тесты `--update` -> артефакты
+      `baselines-linux`/`baselines-darwin` -> job `commit-baselines` сливает
+      и пушит манифесты в `develop`). Осталось дождаться первого прогона
+      релиза/подтвердить результат; `baselines.yml` тоже доступен вручную.
 - [ ] **Релизные артефакты**: macOS `.app` bundle + universal
       (`arm64`/`x86_64`) + codesign/notarization; Linux self-contained
       (AppImage или `.deb`).
