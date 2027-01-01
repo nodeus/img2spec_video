@@ -20,6 +20,7 @@ public:
 
 		mOptWidthCells = mXRes / 8;
 		mOptHeightCells = mYRes / 8;
+		mAttrEpoch = 0xFFFFFFFFu;
 
 		memset(mAttributes, 0, 128 * 64 * 8 * 2);
 		memset(mBitmap, 0, 128 * 512);
@@ -140,8 +141,7 @@ public:
 					for (j = 0; j < 8; j += 2) // halve x res
 					{
 						int loc = (y * cellht + i) * gDevice->mXRes + x * 8 + j;
-						int r = rgb_to_c64_pal(gBitmapProc[loc], 0, 16);
-						gBitmapSpec[loc] = r;
+						int r = gBitmapSpec[loc];
 						counts[r]++;
 					}
 				}
@@ -308,27 +308,7 @@ public:
 
 		if (gOptZoomStyle == 1)
 		{
-			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(1, 1));
-			int i, j;
-			int cellht = 8 >> mOptCellSize;
-			int ymax = (gDevice->mYRes / 8) << mOptCellSize;
-			for (i = 0; i < ymax; i++)
-			{
-				for (j = 0; j < (gDevice->mXRes / 8); j++)
-				{
-					ImGui::Image(
-						(ImTextureID)tex,
-						ImVec2(8.0f * gOptZoom, (float)cellht * gOptZoom),
-						ImVec2((8 / 1024.0f) * (j + 0), (cellht / (float)gDevice->mYRes) * (i + 0) * (gDevice->mYRes / 512.0f)),
-						ImVec2((8 / 1024.0f) * (j + 1), (cellht / (float)gDevice->mYRes) * (i + 1) * (gDevice->mYRes / 512.0f)));
-
-					if (j != (gDevice->mXRes / 8) - 1)
-					{
-						ImGui::SameLine();
-					}
-				}
-			}
-			ImGui::PopStyleVar();
+			zoomed_cells_draw(tex, aWhich, false);
 		}
 		else
 		{

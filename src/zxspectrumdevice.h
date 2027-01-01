@@ -1,5 +1,10 @@
 #define SPEC_Y(y)  (((y) & 0xff00) | ((((y) >> 0) & 7) << 3) | ((((y) >> 3) & 7) << 0) | (((y) >> 6) & 3) << 6)
 
+#if defined(_M_X64) || defined(_M_IX86) || defined(__SSE2__) || defined(__x86_64__) || defined(__i386__)
+#define IMG2SPEC_SSE2_PALETTE 1
+#include <emmintrin.h>
+#endif
+
 int gSpeccyPalette[16 + 3 * 64]
 {
 	0x000000, // black
@@ -24,6 +29,114 @@ int gSpeccyPalette[16 + 3 * 64]
 #include "pal3x64_measured.h"
 };
 
+// Precomputed palette component tables shared by the nearest-color search and
+// the two-color cell picker (indices 0..207 of gSpeccyPalette).
+static short gSpecPalR[208], gSpecPalG[208], gSpecPalB[208];
+static short gSpecPalRG[208 * 2];
+static int gSpecPalIdx[208];
+static unsigned int gSpecPalReadyVersion = 0xFFFFFFFFu;
+
+static void ensure_spec_pal_tables()
+{
+	if (gSpecPalReadyVersion == gPaletteVersion)
+		return;
+	for (int i = 0; i < 208; i++)
+	{
+		int p = gSpeccyPalette[i];
+		gSpecPalR[i] = (short)((p >> 16) & 0xff);
+		gSpecPalG[i] = (short)((p >> 8) & 0xff);
+		gSpecPalB[i] = (short)(p & 0xff);
+		gSpecPalRG[i * 2 + 0] = gSpecPalR[i];
+		gSpecPalRG[i * 2 + 1] = gSpecPalG[i];
+		gSpecPalIdx[i] = i;
+	}
+	gSpecPalReadyVersion = gPaletteVersion;
+}
+
+// Exact nearest-color acceleration for larger palette ranges (ZX3x64):
+// a 16x16x16 grid over RGB stores, per cell, every palette entry that can be
+// the true nearest for some point in the cell (conservative bound via the
+// triangle inequality, so the result and tie-break stay bit-identical).
+struct SpecLutTable
+{
+	unsigned int version;
+	int first, count;
+	std::vector<unsigned int> off;
+	std::vector<unsigned char> cand;
+	SpecLutTable() : version(0xFFFFFFFFu), first(-1), count(-1) {}
+};
+static thread_local SpecLutTable s_specLuts[8];
+
+static void spec_build_lut(SpecLutTable &t, int first, int count)
+{
+	int end = first + count;
+	if (end > 208) end = 208;
+	const int kCells = 16 * 16 * 16;
+	t.version = gPaletteVersion;
+	t.first = first;
+	t.count = count;
+	t.off.resize(kCells + 1);
+	t.cand.clear();
+	t.cand.reserve(kCells * 4);
+	for (int rb = 0; rb < 16; rb++)
+		for (int gb = 0; gb < 16; gb++)
+			for (int bb = 0; bb < 16; bb++)
+			{
+				int cr = (rb << 4) + 8, cg = (gb << 4) + 8, cb = (bb << 4) + 8;
+				int d0sq = 0x7fffffff;
+				for (int i = first; i < end; i++)
+				{
+					int dr = cr - gSpecPalR[i];
+					int dg = cg - gSpecPalG[i];
+					int db = cb - gSpecPalB[i];
+					int d = dr * dr + dg * dg + db * db;
+					if (d < d0sq) d0sq = d;
+				}
+				int d0 = (int)sqrt((double)d0sq);
+				while ((d0 + 1) * (d0 + 1) <= d0sq) d0++;
+				while (d0 * d0 > d0sq) d0--;
+				// Cell half-diagonal R = sqrt(3)*8 < 14, so 2R < 28; add 1 for
+				// the floor on sqrt(d0sq) and keep a small safety margin.
+				int lim = d0 + 29;
+				int limSq = lim * lim;
+				int cell = (rb << 8) | (gb << 4) | bb;
+				t.off[cell] = (unsigned int)t.cand.size();
+				for (int i = first; i < end; i++)
+				{
+					int dr = cr - gSpecPalR[i];
+					int dg = cg - gSpecPalG[i];
+					int db = cb - gSpecPalB[i];
+					int d = dr * dr + dg * dg + db * db;
+					if (d <= limSq)
+						t.cand.push_back((unsigned char)i);
+				}
+			}
+	t.off[kCells] = (unsigned int)t.cand.size();
+}
+
+static SpecLutTable &spec_get_lut(int first, int count)
+{
+	static thread_local unsigned int s_lutClock = 0;
+	for (int k = 0; k < 8; k++)
+	{
+		SpecLutTable &t = s_specLuts[k];
+		if (t.version == gPaletteVersion && t.first == first && t.count == count && !t.off.empty())
+			return t;
+	}
+	for (int k = 0; k < 8; k++)
+	{
+		SpecLutTable &t = s_specLuts[k];
+		if (t.off.empty() || t.version != gPaletteVersion)
+		{
+			spec_build_lut(t, first, count);
+			return t;
+		}
+	}
+	SpecLutTable &t = s_specLuts[(s_lutClock++) & 7];
+	spec_build_lut(t, first, count);
+	return t;
+}
+
 class ZXSpectrumDevice : public Device
 {
 public:
@@ -41,14 +154,36 @@ public:
 
 	virtual char *getname() { return "ZXSpectrum"; }
 
+	virtual void snapshot_preview_state(std::vector<unsigned char> &out)
+	{
+		size_t n = sizeof(mSpectrumAttributes) + sizeof(mSpectrumBitmap) + sizeof(mSpectrumBitmapLinear);
+		out.resize(n);
+		unsigned char *p = out.data();
+		memcpy(p, mSpectrumAttributes, sizeof(mSpectrumAttributes)); p += sizeof(mSpectrumAttributes);
+		memcpy(p, mSpectrumBitmap, sizeof(mSpectrumBitmap)); p += sizeof(mSpectrumBitmap);
+		memcpy(p, mSpectrumBitmapLinear, sizeof(mSpectrumBitmapLinear));
+	}
+	virtual void restore_preview_state(const std::vector<unsigned char> &in)
+	{
+		size_t n = sizeof(mSpectrumAttributes) + sizeof(mSpectrumBitmap) + sizeof(mSpectrumBitmapLinear);
+		if (in.size() != n) return;
+		const unsigned char *p = in.data();
+		memcpy(mSpectrumAttributes, p, sizeof(mSpectrumAttributes)); p += sizeof(mSpectrumAttributes);
+		memcpy(mSpectrumBitmap, p, sizeof(mSpectrumBitmap)); p += sizeof(mSpectrumBitmap);
+		memcpy(mSpectrumBitmapLinear, p, sizeof(mSpectrumBitmapLinear));
+		mAttrEpoch = 0xFFFFFFFFu;
+	}
+
 
 	// Spectrum format data
 	unsigned char mSpectrumAttributes[128 * 64 * 8 * 2]; // big enough for 8x1 attribs in 3x64 mode at 1024x512
 	unsigned char mSpectrumBitmap[128 * 512];
 	unsigned char mSpectrumBitmapLinear[128 * 512];
+	unsigned int mAttrEpoch;
 
 	ZXSpectrumDevice()
 	{
+		mAttrEpoch = 0xFFFFFFFFu;
 		mOptAttribOrder = 0;
 		mOptBright = 0.5f;
 		mOptPaper = 0;
@@ -72,30 +207,99 @@ public:
 
 	static int rgb_to_speccy_pal(int c, int first, int count)
 	{
+		ensure_spec_pal_tables();
 		int i;
 		int r = (c >> 16) & 0xff;
 		int g = (c >> 8) & 0xff;
 		int b = (c >> 0) & 0xff;
-		int bestdist = 256 * 256 * 4;
-		int best = 0;
-
-		for (i = first; i < first + count; i++)
+		int end = first + count;
+		if (end > 208) end = 208;
+		// Exact direct-mapped cache: keyed by (first,count,RGB24), so results
+		// are bit-identical to the scan below (including index tie-break).
 		{
-			int s_b = (gSpeccyPalette[i] >> 0) & 0xff;
-			int s_g = (gSpeccyPalette[i] >> 8) & 0xff;
-			int s_r = (gSpeccyPalette[i] >> 16) & 0xff;
-
-			int dist = (r - s_r) * (r - s_r) +
-				(g - s_g) * (g - s_g) +
-				(b - s_b) * (b - s_b);
-
-			if (dist < bestdist)
+			struct SpecCacheEntry { uint64_t key; int idx; };
+			static thread_local SpecCacheEntry s_cache[8192];
+			uint64_t key = ((uint64_t)(unsigned)first << 32) |
+				((uint64_t)(unsigned)count << 24) |
+				((uint64_t)(gPaletteVersion & 0xFFFFu) << 40) |
+				(uint64_t)((unsigned)r << 16 | (unsigned)g << 8 | (unsigned)b);
+			uint32_t slot = (uint32_t)((key * 11400714819323198485ull) >> 51) & 8191u;
+			if (s_cache[slot].key == key)
+				return s_cache[slot].idx;
+			int bestkey2 = 0x7fffffff;
+			int start2 = first;
+			int range = end - first;
+			if (range >= 32)
 			{
-				best = i;
-				bestdist = dist;
+				// Large range (ZX3x64): scan only cell candidates (exact).
+				SpecLutTable &t = spec_get_lut(first, range);
+				unsigned int bin = ((unsigned)(r >> 4) << 8) | ((unsigned)(g >> 4) << 4) | (unsigned)(b >> 4);
+				unsigned int s = t.off[bin], e = t.off[bin + 1];
+				for (unsigned int k = s; k < e; k++)
+				{
+					int i = t.cand[k];
+					int dr = r - gSpecPalR[i];
+					int dg = g - gSpecPalG[i];
+					int db = b - gSpecPalB[i];
+					int dist = dr * dr + dg * dg + db * db;
+					int kk = (dist << 8) | i;
+					if (kk < bestkey2) bestkey2 = kk;
+				}
+				int result = bestkey2 & 255;
+				s_cache[slot].key = key;
+				s_cache[slot].idx = result;
+				return result;
 			}
+#ifdef IMG2SPEC_SSE2_PALETTE
+			if (end - start2 >= 8)
+			{
+				__m128i vrg = _mm_set1_epi32((int)(((unsigned)g << 16) | (unsigned)r));
+				__m128i vb = _mm_set1_epi16((short)b);
+				__m128i zero = _mm_setzero_si128();
+				__m128i minv = _mm_set1_epi32(0x7fffffff);
+				for (i = start2; i + 8 <= end; i += 8)
+				{
+					for (int half = 0; half < 2; half++)
+					{
+						int ii = i + half * 4;
+						__m128i prg = _mm_loadu_si128((const __m128i*)(gSpecPalRG + ii * 2));
+						__m128i drg = _mm_sub_epi16(vrg, prg);
+						__m128i sum = _mm_madd_epi16(drg, drg);
+						__m128i pb = _mm_loadl_epi64((const __m128i*)(gSpecPalB + ii));
+						__m128i db = _mm_sub_epi16(vb, pb);
+						__m128i sqb = _mm_mullo_epi16(db, db);
+						__m128i b32 = _mm_unpacklo_epi16(sqb, zero);
+						__m128i dist = _mm_add_epi32(sum, b32);
+						__m128i idx = _mm_loadu_si128((const __m128i*)(gSpecPalIdx + ii));
+						__m128i kk = _mm_or_si128(_mm_slli_epi32(dist, 8), idx);
+						__m128i m = _mm_cmplt_epi32(kk, minv);
+						minv = _mm_or_si128(_mm_and_si128(m, kk), _mm_andnot_si128(m, minv));
+					}
+				}
+				if (i > start2)
+				{
+					int tmp[4];
+					_mm_storeu_si128((__m128i*)tmp, minv);
+					for (int k = 0; k < 4; k++)
+						if (tmp[k] < bestkey2) bestkey2 = tmp[k];
+				}
+				start2 = i;
+			}
+#endif
+			for (i = start2; i < end; i++)
+			{
+				int dr = r - gSpecPalR[i];
+				int dg = g - gSpecPalG[i];
+				int db = b - gSpecPalB[i];
+				int dist = dr * dr + dg * dg + db * db;
+				int kk = (dist << 8) | i;
+				if (kk < bestkey2) bestkey2 = kk;
+			}
+			int result = bestkey2 & 255;
+			s_cache[slot].key = key;
+			s_cache[slot].idx = result;
+			return result;
 		}
-		return best; // gSpeccyPalette[best] | 0xff000000;
 	}
 
 	virtual int estimate_rgb(int c)
@@ -117,25 +321,22 @@ public:
 
 	static int pick_from_2_speccy_cols(int c, int col1, int col2)
 	{
+		ensure_spec_pal_tables();
 		int r = (c >> 16) & 0xff;
 		int g = (c >> 8) & 0xff;
 		int b = (c >> 0) & 0xff;
 
-		int s_b = (gSpeccyPalette[col1] >> 0) & 0xff;
-		int s_g = (gSpeccyPalette[col1] >> 8) & 0xff;
-		int s_r = (gSpeccyPalette[col1] >> 16) & 0xff;
+		int s_r = gSpecPalR[col1];
+		int s_g = gSpecPalG[col1];
+		int s_b = gSpecPalB[col1];
+		int dr = r - s_r, dg = g - s_g, db = b - s_b;
+		int dist1 = dr * dr + dg * dg + db * db;
 
-		int dist1 = (r - s_r) * (r - s_r) +
-			(g - s_g) * (g - s_g) +
-			(b - s_b) * (b - s_b);
-
-		s_b = (gSpeccyPalette[col2] >> 0) & 0xff;
-		s_g = (gSpeccyPalette[col2] >> 8) & 0xff;
-		s_r = (gSpeccyPalette[col2] >> 16) & 0xff;
-
-		int dist2 = (r - s_r) * (r - s_r) +
-			(g - s_g) * (g - s_g) +
-			(b - s_b) * (b - s_b);
+		s_r = gSpecPalR[col2];
+		s_g = gSpecPalG[col2];
+		s_b = gSpecPalB[col2];
+		dr = r - s_r; dg = g - s_g; db = b - s_b;
+		int dist2 = dr * dr + dg * dg + db * db;
 
 		if (dist1 < dist2)
 			return col1;
@@ -178,7 +379,8 @@ public:
 			for (j = 0; j < 8; j++)
 			{
 				int loc = (y * cellht + i) * gDevice->mXRes + x * 8 + j;
-				int r = rgb_to_speccy_pal(gBitmapProc[loc], brights, 8);
+				int idx = gBitmapSpec[loc];
+				int r = (idx >= brights && idx < brights + 8) ? idx : rgb_to_speccy_pal(gBitmapProc[loc], brights, 8);
 				gBitmapSpec[loc] = r;
 				counts[r]++;
 			}
@@ -550,6 +752,9 @@ public:
 
 	virtual void attr_bitm()
 	{
+		if (mAttrEpoch != gImageEpoch)
+		{
+		mAttrEpoch = gImageEpoch;
 		int cellht;
 		switch (mOptCellSize)
 		{
@@ -585,6 +790,7 @@ public:
 		}
 		update_texture(gTextureAttr, gBitmapAttr);
 		update_texture(gTextureBitm, gBitmapBitm);
+		}
 
 		ImVec2 picsize((float)gDevice->mXRes, (float)gDevice->mYRes);
 		ImGui::Image((ImTextureID)gTextureAttr, picsize, ImVec2(0, 0), ImVec2(gDevice->mXRes / 1024.0f, gDevice->mYRes / 512.0f)); ImGui::SameLine(); ImGui::Text(" "); ImGui::SameLine();
@@ -603,6 +809,7 @@ public:
 		if (ImGui::Combo("Paper attribute", &mOptPaper, "Optimal\0Black\0Blue\0Red\0Purple\0Green\0Cyan\0Yellow\0White\0")) gDirty = 1;
 		if (ImGui::Combo("Ink color for empty cells", &mOptEmptyCellInkColor, "Black\0Blue\0Red\0Purple\0Green\0Cyan\0Yellow\0White\0")) gDirty = 1;
 		if (ImGui::Combo("Coversion mode", &mOptConversionMode, "Popular color\0Average - middle\0Average - median\0Average - dual median\0")) { gDirty = 1; }
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cell color selection:\nPopular color - most frequent palette pair\nAverage - cell average split by brightness (middle/median/dual median)");
 		if (mOptConversionMode != 0)
 		if (ImGui::SliderFloat("Pivot bias", &mOptPivotBias, 0, 1)) { gDirty = 1; }
 	}
@@ -623,41 +830,56 @@ public:
 			break;
 		}
 
-		if (gOptZoomStyle == 1)
-		{
-			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(1, 1));
-		}
-		else
-		{
-			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-		}
-		int i, j;
+		zoomed_cells_draw(tex, aWhich, true);
+	}
+
+	virtual int cell_height()
+	{
+		int cs = mOptCellSize;
+		if (cs < 0) cs = 0;
+		if (cs > 3) cs = 3;
+		return 8 >> cs;
+	}
+
+	virtual void cell_inspect(int cellX, int cellY, int view, char *out, size_t cap)
+	{
+		if (!out || cap == 0) return;
+		if (mOptCellSize < 0) mOptCellSize = 0;
+		if (mOptCellSize > 3) mOptCellSize = 3;
 		int cellht = 8 >> mOptCellSize;
-		int ymax = (gDevice->mYRes / 8) << mOptCellSize;
-		for (i = 0; i < ymax; i++)
+		int cellsX = mXRes / 8;
+		if (cellX < 0 || cellY < 0 || cellX >= cellsX || cellY * cellht >= mYRes)
 		{
-			for (j = 0; j < (gDevice->mXRes / 8); j++)
-			{
-				ImGui::Image(
-					(ImTextureID)tex,
-					ImVec2(8.0f * gOptZoom, (float)cellht * gOptZoom),
-					ImVec2((8 / 1024.0f) * (j + 0), (cellht / (float)gDevice->mYRes) * (i + 0) * (gDevice->mYRes / 512.0f)),
-					ImVec2((8 / 1024.0f) * (j + 1), (cellht / (float)gDevice->mYRes) * (i + 1) * (gDevice->mYRes / 512.0f)));
-
-				if (ImGui::IsItemHovered())
-				{
-					ImGui::BeginTooltip();
-					ImGui::Text("x:%d\ny:%d", j, i);
-					ImGui::EndTooltip();
-				}
-
-				if (j != (gDevice->mXRes / 8)-1)
-				{
-					ImGui::SameLine();
-				}
-			}
+			snprintf(out, cap, "Device: %s (%dx%d, cell 8x%d)\nHover a cell in a zoomed view",
+				getname(), mXRes, mYRes, cellht);
+			return;
 		}
-		ImGui::PopStyleVar();
+		const char *vname = (view == 0) ? "Result" : (view == 1) ? "Modified" : (view == 2) ? "Original" : "-";
+		int px = cellX * 8 + 4;
+		int py = cellY * cellht + cellht / 2;
+		if (px >= mXRes) px = mXRes - 1;
+		if (py >= mYRes) py = mYRes - 1;
+		unsigned int idx = (unsigned int)(py * mXRes + px);
+		unsigned int cs = gBitmapSpec ? gBitmapSpec[idx] : 0;
+		unsigned int cm = gBitmapProc ? gBitmapProc[idx] : 0;
+		unsigned int co = gBitmapOrig ? gBitmapOrig[idx] : 0;
+		int attr = mSpectrumAttributes[cellY * cellsX + cellX];
+		int ink = attr & 7;
+		int paper = (attr >> 3) & 7;
+		int bright = (attr & 64) ? 8 : 0;
+		unsigned int cink = (unsigned int)gSpeccyPalette[ink | bright];
+		unsigned int cpaper = (unsigned int)gSpeccyPalette[paper | bright];
+#define LD_RGB(w) ((((w) & 0xff) << 16) | ((w) & 0xff00) | (((w) >> 16) & 0xff))
+		snprintf(out, cap,
+			"Device: %s (%dx%d, cell 8x%d)\nCell %d,%d  Pixel %d,%d  View: %s\n"
+			"attr 0x%02X: ink #%06X paper #%06X bright=%d flash=%d\n"
+			"Result #%06X  Modified #%06X  Original #%06X",
+			getname(), mXRes, mYRes, cellht,
+			cellX, cellY, px, py, vname,
+			attr, LD_RGB(cink) & 0xffffff, LD_RGB(cpaper) & 0xffffff,
+			(attr >> 6) & 1, (attr >> 7) & 1,
+			LD_RGB(cs) & 0xffffff, LD_RGB(cm) & 0xffffff, LD_RGB(co) & 0xffffff);
+#undef LD_RGB
 	}
 
 	virtual void writeOptions(JSON_Object *root)

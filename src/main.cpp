@@ -25,7 +25,9 @@ Still, if you find it useful, great!
 */
 
 #ifdef _WIN32
+#ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
+#endif
 #define NOMINMAX
 #endif
 
@@ -39,15 +41,31 @@ Still, if you find it useful, great!
 #include "platform/common.h"
 
 #include "imgui.h"
-#include "imgui_impl_sdl.h"
+#include "imgui_impl_sdl2.h"
+#include "imgui_impl_opengl2.h"
+#include "imgui_internal.h"
+#include "imgui_user.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <algorithm>
+#include <string>
+#include <vector>
+#include <filesystem>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <chrono>
 #include <SDL.h>
 #include <SDL_syswm.h>
 #include <SDL_opengl.h>
+
+#include "platform/platform.h"
+#include "platform/process.h"
+#include "core/cli.h"
+#include "core/convert.h"
+#include "core/recent_files.h"
 
 #include "parson/parson.h"
 
@@ -60,25 +78,70 @@ Still, if you find it useful, great!
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
 #include "stb_image_resize.h"
 
+#ifndef VERSION
 #define VERSION "5.9"
+#endif
+#ifndef PACKAGE_VERSION
+#define PACKAGE_VERSION "5.9.6"
+#endif
 
 #define SERIALIZE(x) json_object_dotset_number(root, #x, x);
 #define DESERIALIZE(x) if (json_object_dotget_value(root, #x) != NULL) x = json_object_dotget_number(root, #x);
 
 
-char *gSourceImageName = 0;
-unsigned int *gSourceImageData = 0;
-int gSourceImageX = 0, gSourceImageY = 0;
+// Custom palette (P4): incremented on any palette edit so lookup caches and
+// precomputed palette tables are rebuilt.
+unsigned int gPaletteVersion = 0;
+// Incremented whenever source pixels change (per-thread for pipe workers).
+thread_local unsigned long long gSourceVersion = 0;
+// Main (GUI/OpenGL) thread id: worker threads must not touch GL textures.
+static std::thread::id gMainThreadId;
+int gOptAsyncPreview = 1; // async GUI preview worker (Options)
+
+// ---------- Per-thread processing context (P2 refactor) ----------
+// All state touched while processing a frame lives here. The main thread uses
+// gMainProcContext; future --pipe workers allocate their own ProcContext and
+// set the thread-local gProcCtx, so frames can be processed in parallel
+// without touching the UI globals.
+class Device;
+class Modifier;
+struct ProcContext
+{
+	Device *device = 0;
+	Modifier *modifierRoot = 0;
+	Modifier *modifierApplyStack = 0;
+	char *sourceImageName = 0;
+	unsigned int *sourceImageData = 0;
+	int sourceImageX = 0, sourceImageY = 0;
+	int dirty = 1;
+	int dirtyPic = 0;
+	unsigned int bitmapOrig[1024 * 512] = {};
+	unsigned int bitmapProc[1024 * 512] = {};
+	unsigned int bitmapSpec[1024 * 512] = {};
+	float bitmapProcFloat[1024 * 512 * 3] = {};
+};
+static ProcContext gMainProcContext;
+thread_local ProcContext *gProcCtx = &gMainProcContext;
+
+#define gDevice (gProcCtx->device)
+#define gModifierRoot (gProcCtx->modifierRoot)
+#define gModifierApplyStack (gProcCtx->modifierApplyStack)
+#define gSourceImageName (gProcCtx->sourceImageName)
+#define gSourceImageData (gProcCtx->sourceImageData)
+#define gSourceImageX (gProcCtx->sourceImageX)
+#define gSourceImageY (gProcCtx->sourceImageY)
+#define gDirty (gProcCtx->dirty)
+#define gDirtyPic (gProcCtx->dirtyPic)
+#define gBitmapOrig (gProcCtx->bitmapOrig)
+#define gBitmapProc (gProcCtx->bitmapProc)
+#define gBitmapSpec (gProcCtx->bitmapSpec)
+#define gBitmapProcFloat (gProcCtx->bitmapProcFloat)
+
 int gSourceImageDate = 0;
 
 int float_to_color(float aR, float aG, float aB);
 void bitmap_to_float(unsigned int *aBitmap);
 void update_texture(GLuint aTexture, unsigned int *aBitmap);
-
-// Do we need to recalculate?
-int gDirty = 1;
-// Do we need to rescale etc?
-int gDirtyPic = 0;
 
 
 // used to avoid id collisions in ImGui
@@ -89,6 +152,10 @@ bool gWindowZoomedInput = false;
 bool gWindowZoomedModified = false;
 bool gWindowAttribBitmap = false;
 bool gWindowHistograms = false;
+bool gWindowCellInspector = false;
+int gHoverCellX = -1;
+int gHoverCellY = -1;
+int gHoverView = -1;
 bool gWindowOptions = false;
 bool gWindowModifierPalette = false;
 bool gWindowAbout = false;
@@ -96,6 +163,16 @@ bool gWindowHelp = false;
 bool gOptShowOriginal = true;
 bool gOptShowModified = true;
 bool gOptShowResult = true;
+int gOptPreviewMode = 0; // 0 All, 1 Original, 2 Modified, 3 Result, 4 A/B split
+float gOptSplitPos = 0.5f; // A/B split divider (0..1)
+int gOptScrubSkip = 1;   // video scrub refresh every N-th frame (1 = every frame)
+int gOptTheme = 0;       // 0 Classic, 1 Dark, 2 Light
+float gOptUiScale = 1.0f; // UI + font scale for HiDPI (0.75 .. 2.0)
+int gOptKeyEase = 0;     // 0 linear, 1 smoothstep ease-in-out
+bool gWindowKeyframes = false;
+bool gWindowPalette = false;
+float gLastProcessMs = 0.0f;
+unsigned int gImageEpoch = 0; // incremented after filter() for texture caches
 bool gOptImagesDocked = true;
 int gOptTopmost = 0;
 int gOptZoom = 2;
@@ -103,6 +180,25 @@ int gOptZoomStyle = 0;
 int gOptTrackFile = 1;
 int gDeviceId = 0;
 char gStartupCwd[MAX_PATH] = "";
+char gUserConfigDir[MAX_PATH] = "";
+// Transient status message shown in the main menu bar (M5/P0.4): kind 1=info,
+// 2=error, 3=success. Message expires after a few seconds.
+static char gUiStatus[256] = "";
+static int gUiStatusKind = 0;
+static Uint32 gUiStatusUntil = 0;
+static bool s_workspaceDirty = false;
+static bool s_quitRequested = false;
+
+static void ui_status_set(int kind, const char *fmt, ...)
+{
+	va_list args;
+	va_start(args, fmt);
+	std::vsnprintf(gUiStatus, sizeof(gUiStatus), fmt, args);
+	va_end(args);
+	gUiStatus[sizeof(gUiStatus) - 1] = 0;
+	gUiStatusKind = kind;
+	gUiStatusUntil = SDL_GetTicks() + 4000;
+}
 
 // Видео-режим
 bool gVideoMode = false;
@@ -116,6 +212,8 @@ int gVideoCurrentFrame = 0;
 int gVideoWidth = 0;
 int gVideoHeight = 0;
 bool gVideoPlaying = false;
+bool gOptVideoLoop = false;
+bool gOptVideoMute = false;
 Uint32 gVideoPlayLastTick = 0;
 bool gWindowExport = false;
 bool gVideoExportActive = false;
@@ -132,6 +230,10 @@ bool gOptExportDumpScr = false;  // save per-frame raw dump to temp/scr
 bool gOptExportDumpPng = false;  // save per-frame .png to temp/png
 int gVideoExportIn = 0;   // first frame to export (inclusive)
 int gVideoExportOut = 0;  // last frame to export (inclusive)
+
+// Export queue (P4): jobs captured from the Export window settings, run
+// sequentially through start_video_export().
+#include "export_queue.h"
 int gTimelineDragSide = 0;  // RMB-dragged export marker on timeline: 1=In, 2=Out
 
 static const char *export_format_ext()
@@ -182,23 +284,20 @@ Uint32 gKeyframesSidecarLastChange = 0;  // SDL_GetTicks() of the last mark
 
 int gPipeWidth = 0;   // --width for --pipe mode
 int gPipeHeight = 0;  // --height for --pipe mode
+int gPipeWorkers = 1; // --pipe-workers N (P2 multithreaded pipe)
 char gPipeKeysPath[MAX_PATH] = "";  // --keys for --pipe mode
 char gPipeDumpScrDir[MAX_PATH] = "";  // --dump-scr dir for --pipe mode
 char gPipeDumpPngDir[MAX_PATH] = "";  // --dump-png dir for --pipe mode
 
 // Texture handles
-GLuint gTextureOrig, gTextureProc, gTextureSpec, gTextureAttr, gTextureAttr2, gTextureBitm; 
+GLuint gTextureOrig, gTextureProc, gTextureSpec, gTextureAttr, gTextureAttr2, gTextureBitm;
+bool gGlTextureReady = false;  // true only after GUI initializes SDL/OpenGL
 
-// Bitmaps for the textures
-unsigned int gBitmapOrig[1024 * 512];
-unsigned int gBitmapProc[1024 * 512];
-unsigned int gBitmapSpec[1024 * 512];
+// Bitmaps for the textures (gBitmapOrig/Proc/Spec and gBitmapProcFloat live
+// in ProcContext above)
 unsigned int gBitmapAttr[1024 * 512];
 unsigned int gBitmapAttr2[1024 * 512];
 unsigned int gBitmapBitm[1024 * 512];
-
-// Floating point version of the processed bitmap, for processing
-float gBitmapProcFloat[1024 * 512 * 3];
 
 // Histogram arrays
 float gHistogramR[256];
@@ -206,16 +305,13 @@ float gHistogramG[256];
 float gHistogramB[256];
 
 // Cached histograms (2.5): recomputed once per processed image, not every frame
-bool gHistCacheValid = false;
+thread_local bool gHistCacheValid = false;
 float gHistCacheOrigR[256], gHistCacheOrigG[256], gHistCacheOrigB[256];
 float gHistCacheProcR[256], gHistCacheProcG[256], gHistCacheProcB[256];
 float gHistCacheSpecR[256], gHistCacheSpecG[256], gHistCacheSpecB[256];
 
 class Modifier;
-// Modifier stack
-Modifier *gModifierRoot = 0;
-// Modifiers are applied in reverse order
-Modifier *gModifierApplyStack = 0;
+// Modifier stack lives in ProcContext (gModifierRoot / gModifierApplyStack).
 
 enum MODIFIERS
 {
@@ -239,8 +335,6 @@ enum MODIFIERS
 #include "device.h"
 #include "imgui_utils.h"
 #include "modifier.h"
-
-Device *gDevice = 0;
 
 #include "zxspectrumdevice.h"
 #include "zx3x64device.h"
@@ -268,6 +362,10 @@ Device *gDevice = 0;
 
 void update_texture(GLuint aTexture, unsigned int *aBitmap)
 {
+	// One-shot CLI and pipe mode do not create an OpenGL context; texture
+	// uploads are a GUI-only concern. Worker threads must never call GL.
+	if (!gGlTextureReady || std::this_thread::get_id() != gMainThreadId)
+		return;
 	glBindTexture(GL_TEXTURE_2D, aTexture);
 	//glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLvoid*)aBitmap);
 	glTexSubImage2D(
@@ -284,43 +382,17 @@ void update_texture(GLuint aTexture, unsigned int *aBitmap)
 
 void bitmap_to_float(unsigned int *aBitmap)
 {
-	int i;
-	for (i = 0; i < gDevice->mXRes * gDevice->mYRes; i++)
-	{
-		int c = aBitmap[i];
-		int r = (c >> 16) & 0xff;
-		int g = (c >> 8) & 0xff;
-		int b = (c >> 0) & 0xff;
-
-		gBitmapProcFloat[i * 3 + 0] = r * (1.0f / 255.0f);
-		gBitmapProcFloat[i * 3 + 1] = g * (1.0f / 255.0f);
-		gBitmapProcFloat[i * 3 + 2] = b * (1.0f / 255.0f);
-	}
+	core::bitmap_to_float(gDevice->mXRes * gDevice->mYRes, aBitmap, gBitmapProcFloat);
 }
 
 int float_to_color(float aR, float aG, float aB)
 {
-	aR = (aR < 0) ? 0 : (aR > 1) ? 1 : aR;
-	aG = (aG < 0) ? 0 : (aG > 1) ? 1 : aG;
-	aB = (aB < 0) ? 0 : (aB > 1) ? 1 : aB;
-
-	// Inputs are clamped to [0,1] above, so truncation equals floor() here (2.2)
-	return ((int)(aR * 255) << 16) |
-		   ((int)(aG * 255) << 8) |
-		   ((int)(aB * 255) << 0);
+	return core::float_to_color(aR, aG, aB);
 }
 
 void float_to_bitmap()
 {
-	int i;
-	for (i = 0; i < gDevice->mXRes * gDevice->mYRes; i++)
-	{
-		float r = gBitmapProcFloat[i * 3 + 0];
-		float g = gBitmapProcFloat[i * 3 + 1];
-		float b = gBitmapProcFloat[i * 3 + 2];
-
-		gBitmapProc[i] = float_to_color(r, g, b) | 0xff000000;
-	}
+	core::float_to_bitmap(gDevice->mXRes * gDevice->mYRes, gBitmapProcFloat, gBitmapProc);
 }
 
 void modifier_ui()
@@ -331,25 +403,53 @@ void modifier_ui()
 	while (walker)
 	{
 		int ret = walker->ui();
-		if (ret == 1) // move down
+		if (ret == 1) // move down: swap curr with next
 		{
 			if (walker->mNext)
 			{
 				Modifier *curr = walker;
 				Modifier *next = walker->mNext;
-				/*
-				prev->curr->next->..
-				*/
-				curr->mNext = next->mNext;
+				Modifier *after = next->mNext;
+				// prev -> curr -> next -> after   =>   prev -> next -> curr -> after
+				curr->mNext = after;
 				next->mNext = curr;
 				if (prev == 0)
-				{
 					gModifierRoot = next;
-				}
 				else
-				{
 					prev->mNext = next;
-				}
+				// next is drawn at its new position next frame; curr was just drawn.
+				prev = curr;
+				walker = after;
+			}
+			else
+			{
+				prev = walker;
+				walker = walker->mNext;
+			}
+		}
+		else if (ret == 2) // move up: swap prev with curr
+		{
+			if (prev != 0)
+			{
+				Modifier *curr = walker;
+				Modifier *prevNode = prev;
+				Modifier *prevPrev = 0;
+				// find node before prev
+				Modifier *w = gModifierRoot;
+				while (w && w->mNext != prevNode)
+					w = w->mNext;
+				prevPrev = w;
+				Modifier *after = curr->mNext;
+				// prevPrev -> prev -> curr -> after   =>   prevPrev -> curr -> prev -> after
+				prevNode->mNext = after;
+				curr->mNext = prevNode;
+				if (prevPrev == 0)
+					gModifierRoot = curr;
+				else
+					prevPrev->mNext = curr;
+				// Both rows were already drawn this frame (prev earlier, curr now).
+				prev = prevNode;
+				walker = after;
 			}
 			else
 			{
@@ -449,10 +549,7 @@ void process_image()
 
 int mix(int a, int b)
 {
-	int red = (((a >> 0) & 0xff) + ((b >> 0) & 0xff)) / 2;
-	int green = (((a >> 8) & 0xff) + ((b >> 8) & 0xff)) / 2;
-	int blue = (((a >> 16) & 0xff) + ((b >> 16) & 0xff)) / 2;
-	return ((red << 0) | (green << 8) | (blue << 16));
+	return core::mix_color(a, b);
 }
 
 
@@ -545,6 +642,7 @@ void deserialize_snapshot_from_json(JSON_Object *root)
 		default: gDevice = new ZXSpectrumDevice; break;
 		}
 		gDevice->readOptions(root);
+		gDeviceId = deviceId;
 	}
 
 	// Stack
@@ -594,6 +692,9 @@ void deserialize_snapshot_from_json(JSON_Object *root)
 	}
 }
 
+#include "autosave.h"
+#include "history.h"
+
 void loadworkspace(char *aFilename = nullptr)
 {
 	gDirty = 1;
@@ -605,7 +706,7 @@ void loadworkspace(char *aFilename = nullptr)
     else if ((FileName = openDialog("Load workspace",
                                     "Image Spectrumizer Workspace (*.isw)\0*.isw\0"
                                             "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0")))
-        ;
+        {}
 
 	if (FileName)
 	{
@@ -627,6 +728,7 @@ void loadworkspace(char *aFilename = nullptr)
 				READCONFIG(gWindowAttribBitmap);
 				READCONFIG(gWindowHelp);
 				READCONFIG(gWindowHistograms);
+				READCONFIG(gWindowCellInspector);
 				READCONFIG(gWindowModifierPalette);
 				READCONFIG(gWindowOptions);
 				READCONFIG(gWindowZoomedOutput);
@@ -635,6 +737,16 @@ void loadworkspace(char *aFilename = nullptr)
 				READCONFIG(gOptShowOriginal);
 				READCONFIG(gOptShowModified);
 				READCONFIG(gOptShowResult);
+				READCONFIG(gOptPreviewMode);
+				READCONFIG(gOptScrubSkip);
+				READCONFIG(gOptTheme);
+				READCONFIG(gOptUiScale);
+				READCONFIG(gOptAutosave);
+				READCONFIG(gWindowKeyframes);
+				READCONFIG(gWindowPalette);
+				READCONFIG(gOptAsyncPreview);
+				READCONFIG(gOptVideoMute);
+				READCONFIG(gOptKeyEase);
 				READCONFIG(gOptImagesDocked);
 				READCONFIG(gOptTrackFile);
 				READCONFIG(gOptTopmost);
@@ -642,6 +754,10 @@ void loadworkspace(char *aFilename = nullptr)
 #pragma warning(default:4244; default:4800)
 #undef READCONFIG
 				deserialize_snapshot_from_json(root);
+				history_reset();
+				core::recent::add(FileName);
+				s_workspaceDirty = false;
+				ui_status_set(1, "Workspace loaded: %s", platform::path_basename(FileName).c_str());
 				fprintf(stderr, "DIAG: loadworkspace() loaded, deviceId=%d\n", gDeviceId);
 			}
 			else
@@ -662,6 +778,54 @@ void loadworkspace(char *aFilename = nullptr)
 }
 
 
+bool saveworkspace_to(const char *FileName)
+{
+	if (!FileName || !FileName[0]) return false;
+	JSON_Value *root_value = json_value_init_object();
+	if (!root_value) return false;
+	JSON_Object *root = json_value_get_object(root_value);
+	json_object_dotset_string(root, "About.WhatIsThis", "Image Spectrumizer " VERSION " workspace file");
+	json_object_dotset_string(root, "About.Magic", "0x50534D49");
+	json_object_dotset_number(root, "About.Version", 4);
+
+#define WRITECONFIG(x) json_object_dotset_number(root, "Config." #x, x);
+	WRITECONFIG(gWindowAbout);
+	WRITECONFIG(gWindowAttribBitmap);
+	WRITECONFIG(gWindowHelp);
+	WRITECONFIG(gWindowHistograms);
+	WRITECONFIG(gWindowCellInspector);
+	WRITECONFIG(gWindowModifierPalette);
+	WRITECONFIG(gWindowOptions);
+	WRITECONFIG(gWindowZoomedOutput);
+	WRITECONFIG(gWindowZoomedModified);
+	WRITECONFIG(gWindowZoomedInput);
+	WRITECONFIG(gOptShowOriginal);
+	WRITECONFIG(gOptShowModified);
+	WRITECONFIG(gOptShowResult);
+		WRITECONFIG(gOptPreviewMode);
+		WRITECONFIG(gOptScrubSkip);
+		WRITECONFIG(gOptTheme);
+		WRITECONFIG(gOptUiScale);
+		WRITECONFIG(gOptAutosave);
+		WRITECONFIG(gWindowKeyframes);
+		WRITECONFIG(gWindowPalette);
+		WRITECONFIG(gOptAsyncPreview);
+		WRITECONFIG(gOptVideoMute);
+	WRITECONFIG(gOptKeyEase);
+	WRITECONFIG(gOptImagesDocked);
+	WRITECONFIG(gOptTrackFile);
+	WRITECONFIG(gOptTopmost);
+	WRITECONFIG(gDeviceId);
+#undef WRITECONFIG
+
+	build_applystack();
+	serialize_snapshot_to_json(root);
+
+	int rc = json_serialize_to_file_pretty(root_value, FileName);
+	json_value_free(root_value);
+	return rc == JSONSuccess;
+}
+
 void saveworkspace()
 {
     const char *FileName;
@@ -671,40 +835,215 @@ void saveworkspace()
                                        "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                                "isw")))
 	{
-		JSON_Value *root_value = json_value_init_object();
-		JSON_Object *root = json_value_get_object(root_value);
-		json_object_dotset_string(root, "About.WhatIsThis", "Image Spectrumizer " VERSION " workspace file");
-		json_object_dotset_string(root, "About.Magic", "0x50534D49");
-		json_object_dotset_number(root, "About.Version", 4);
-
-#define WRITECONFIG(x) json_object_dotset_number(root, "Config." #x, x);
-		WRITECONFIG(gWindowAbout);
-		WRITECONFIG(gWindowAttribBitmap);
-		WRITECONFIG(gWindowHelp);
-		WRITECONFIG(gWindowHistograms);
-		WRITECONFIG(gWindowModifierPalette);
-		WRITECONFIG(gWindowOptions);
-		WRITECONFIG(gWindowZoomedOutput);
-		WRITECONFIG(gWindowZoomedModified);
-		WRITECONFIG(gWindowZoomedInput);
-		WRITECONFIG(gOptShowOriginal);
-		WRITECONFIG(gOptShowModified);
-		WRITECONFIG(gOptShowResult);
-		WRITECONFIG(gOptImagesDocked);
-		WRITECONFIG(gOptTrackFile);
-		WRITECONFIG(gOptTopmost);
-		WRITECONFIG(gDeviceId);
-#undef WRITECONFIG
-
-		build_applystack();
-		serialize_snapshot_to_json(root);
-
-		json_serialize_to_file_pretty(root_value, FileName);
-		json_value_free(root_value);
-
+		if (saveworkspace_to(FileName))
+		{
+			s_workspaceDirty = false;
+			ui_status_set(3, "Workspace saved");
+		}
+		else
+			ui_status_set(2, "Failed to save workspace");
 	}
 	gDirty = 1;
 	gDirtyPic = 1;
+}
+
+// Snapshots / presets (M4/M5): save and load Device + Stack only, without
+// window layout or other Config settings. Same JSON schema as .isw/keyframe
+// snapshots. Named presets live in <startup>/presets/*.json and are listed in
+// the Modifiers panel.
+void savepreset()
+{
+	const char *FileName = saveDialog("Save preset",
+		"Image Spectrumizer preset (*.json)\0*.json\0"
+		"All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
+		"json");
+	if (!FileName) return;
+	JSON_Value *root_value = json_value_init_object();
+	JSON_Object *root = json_value_get_object(root_value);
+	json_object_dotset_string(root, "About.WhatIsThis", "Image Spectrumizer " VERSION " preset file");
+	json_object_dotset_string(root, "About.Magic", "0x50534D49");
+	json_object_dotset_number(root, "About.Version", 4);
+	build_applystack();
+	serialize_snapshot_to_json(root);
+	json_serialize_to_file_pretty(root_value, FileName);
+	json_value_free(root_value);
+	fprintf(stderr, "DIAG: savepreset() wrote '%s'\n", FileName);
+}
+
+static bool preset_dir_path(std::string &dir)
+{
+	dir = platform::path_join(gUserConfigDir[0] ? gUserConfigDir : gStartupCwd, "presets");
+	return true;
+}
+
+static bool loadpreset_file(const char *FileName);
+
+void loadpreset()
+{
+	const char *FileName = openDialog("Load preset",
+		"Image Spectrumizer preset (*.json)\0*.json\0"
+		"All Files (" ALL_FILES ")\0" ALL_FILES "\0\0");
+	if (!FileName) return;
+	loadpreset_file(FileName);
+}
+
+static const char *kBuiltinStackOrderedBayer8 =
+	"{\n"
+	"    \"Item[0]\": {\n"
+	"      \"Name\": \"OrderedDither\", \"Type\": 6, \"mEnabled\": 1,\n"
+	"      \"mR_en\": 1, \"mG_en\": 1, \"mB_en\": 1,\n"
+	"      \"mV\": 1.0, \"mXOfs\": 0, \"mYOfs\": 0, \"mMatrix\": 3, \"mSigma\": 0.0,\n"
+	"      \"mCompare\": 1, \"mSeed\": 0, \"mVarStep\": 0, \"mGradSize\": 8,\n"
+	"      \"mGradA\": 0.5, \"mGradB\": 0.5, \"mGradC\": 50.0\n"
+	"    }\n"
+	"  }";
+static const char *kBuiltinStackMonoRiemersma =
+	"{\n"
+	"    \"Item[0]\": {\n"
+	"      \"Name\": \"MonoDither\", \"Type\": 15, \"mEnabled\": 1,\n"
+	"      \"mR_en\": 1, \"mG_en\": 1, \"mB_en\": 1,\n"
+	"      \"mFamily\": 8, \"mSeed\": 0, \"mV\": 1.0, \"mInvert\": 0,\n"
+	"      \"mMaskMode\": 0, \"mGamma\": 1, \"mRiemCurve\": 0, \"mRiemOrig\": 0\n"
+	"    }\n"
+	"  }";
+
+static const char *gBuiltinPresets[][4] = {
+	{ "ZX Spectrum default", "0", "ZXSpectrum", "{}" },
+	{ "ZX 3x64", "1", "ZX3x64", "{}" },
+	{ "C64 HiRes", "3", "C64Hires", "{}" },
+	{ "ZX Ordered Bayer 8x8", "0", "ZXSpectrum", kBuiltinStackOrderedBayer8 },
+	{ "ZX Mono Riemersma", "0", "ZXSpectrum", kBuiltinStackMonoRiemersma },
+};
+
+static void presets_ensure_builtin()
+{
+	std::string dir;
+	preset_dir_path(dir);
+	if (!platform::ensure_dir(dir)) return;
+	for (size_t i = 0; i < sizeof(gBuiltinPresets) / sizeof(gBuiltinPresets[0]); i++)
+	{
+		std::string path = platform::path_join(dir, std::string(gBuiltinPresets[i][0]) + ".json");
+		if (platform::file_exists(path)) continue;
+		FILE *f = fopen(path.c_str(), "wb");
+		if (!f) continue;
+		fprintf(f,
+			"{\n"
+			"  \"About\": {\n"
+			"    \"WhatIsThis\": \"Image Spectrumizer " VERSION " preset file\",\n"
+			"    \"Magic\": \"0x50534D49\",\n"
+			"    \"Version\": 4\n"
+			"  },\n"
+			"  \"Config\": { \"gDeviceId\": %s },\n"
+			"  \"Device\": { \"Name\": \"%s\" },\n"
+			"  \"Stack\": %s\n"
+			"}\n", gBuiltinPresets[i][1], gBuiltinPresets[i][2], gBuiltinPresets[i][3]);
+		fclose(f);
+	}
+}
+
+extern bool gKeyframesLoaded;
+extern int gVideoCurrentFrame;
+static void keyframe_upsert(int frame);
+
+static bool loadpreset_file(const char *FileName)
+{
+	if (!FileName) return false;
+	JSON_Value *root_value = json_parse_file(FileName);
+	if (!root_value)
+	{
+		fprintf(stderr, "DIAG: loadpreset() json_parse_file failed\n");
+		ui_status_set(2, "Failed to load preset: %s", platform::path_basename(FileName).c_str());
+		return false;
+	}
+	JSON_Object *root = json_value_get_object(root_value);
+	const char *magic = root ? json_object_dotget_string(root, "About.Magic") : NULL;
+	double ver = root ? json_object_dotget_number(root, "About.Version") : 0.0;
+	bool ok = false;
+	if (magic && strcmp(magic, "0x50534D49") == 0 && ver == 4)
+	{
+		deserialize_snapshot_from_json(root);
+		gDirty = 1;
+		gDirtyPic = 1;
+		if (gVideoMode && gKeyframesLoaded)
+			keyframe_upsert(gVideoCurrentFrame); // preset applies to current keyframe
+		else
+			history_note_change();
+		fprintf(stderr, "DIAG: loadpreset() loaded '%s'\n", FileName);
+		ui_status_set(1, "Preset loaded: %s", platform::path_basename(FileName).c_str());
+		ok = true;
+	}
+	else
+	{
+		fprintf(stderr, "DIAG: loadpreset() invalid preset file\n");
+		ui_status_set(2, "Invalid preset file: %s", platform::path_basename(FileName).c_str());
+	}
+	json_value_free(root_value);
+	return ok;
+}
+
+static void preset_list_names(std::vector<std::string> &names)
+{
+	names.clear();
+	std::string dir;
+	preset_dir_path(dir);
+	std::error_code ec;
+	std::filesystem::path root = std::filesystem::u8path(dir);
+	if (!std::filesystem::is_directory(root, ec))
+		return;
+	for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+	{
+		std::error_code entryEc;
+		if (!it->is_regular_file(entryEc))
+			continue;
+		if (it->path().extension().string() != ".json")
+			continue;
+		names.push_back(it->path().stem().u8string());
+	}
+	std::sort(names.begin(), names.end(), [](const std::string &a, const std::string &b)
+	{
+		return _stricmp(a.c_str(), b.c_str()) < 0;
+	});
+}
+
+static void preset_sanitize_name(const char *in, char *out, size_t cap)
+{
+	size_t j = 0;
+	for (size_t i = 0; in && in[i] && j + 1 < cap; i++)
+	{
+		unsigned char c = (unsigned char)in[i];
+		bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '_' || c == '-' || c == ' ';
+		out[j++] = ok ? (char)c : '_';
+	}
+	while (j > 0 && out[j - 1] == ' ') j--;
+	out[j] = 0;
+}
+
+static bool preset_save_named(const char *name)
+{
+	char safe[64];
+	preset_sanitize_name(name, safe, sizeof(safe));
+	if (!safe[0]) return false;
+	std::string dir;
+	preset_dir_path(dir);
+	if (!platform::ensure_dir(dir)) return false;
+	std::string path = platform::path_join(dir, std::string(safe) + ".json");
+	JSON_Value *root_value = json_value_init_object();
+	if (!root_value) return false;
+	JSON_Object *root = json_value_get_object(root_value);
+	json_object_dotset_string(root, "About.WhatIsThis", "Image Spectrumizer " VERSION " preset file");
+	json_object_dotset_string(root, "About.Magic", "0x50534D49");
+	json_object_dotset_number(root, "About.Version", 4);
+	build_applystack();
+	serialize_snapshot_to_json(root);
+	int rc = json_serialize_to_file_pretty(root_value, path.c_str());
+	json_value_free(root_value);
+	fprintf(stderr, "DIAG: preset_save_named() '%s' -> %s\n", safe, path.c_str());
+	if (rc == JSONSuccess)
+		ui_status_set(3, "Preset saved: %s", safe);
+	else
+		ui_status_set(2, "Failed to save preset: %s", safe);
+	return rc == JSONSuccess;
 }
 
 char * mystrdup(char * aString)
@@ -748,7 +1087,7 @@ unsigned int *loadscr(char *aFilename)
 	return data;
 }
 
-void loadimg(char *aFilename = nullptr)
+bool loadimg(char *aFilename = nullptr)
 {
     const char *FileName;
 
@@ -767,13 +1106,13 @@ void loadimg(char *aFilename = nullptr)
                                             "PNM (*.pnm)\0*.pnm\0"
                                             "SCR (*.scr)\0*.scr\0"
                                             "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0")))
-        ;
+        {}
 
 	if (FileName)
 	{
 		FILE *f = fopen(FileName, "rb");
 		if (!f)
-			return;
+			return false;
 		fseek(f, 0, SEEK_END);
 		int len = ftell(f);
 		fclose(f);
@@ -787,7 +1126,7 @@ void loadimg(char *aFilename = nullptr)
 		{
 			data = (unsigned int*)stbi_load(name, &x, &y, &n, 4);
 			if (data == 0)
-				SDL_Delay(20);
+				platform::sleep_ms(20);
 			iters++;
 		}
 
@@ -801,7 +1140,8 @@ void loadimg(char *aFilename = nullptr)
 			}
 			else
 			{
-				return;
+				delete[] name;
+				return false;
 			}
 		}
 
@@ -814,6 +1154,7 @@ void loadimg(char *aFilename = nullptr)
 		if (gSourceImageData)
 			stbi_image_free(gSourceImageData);
 		gSourceImageData = data;
+		gSourceVersion++;
 
 
 		int i, j;
@@ -831,9 +1172,14 @@ void loadimg(char *aFilename = nullptr)
 		update_texture(gTextureOrig, gBitmapOrig);
 		
 		gSourceImageDate = getFileDate(gSourceImageName);
+		core::recent::add(gSourceImageName);
+		gDirty = 1;
+		gDirtyPic = 1;
+		return true;
 	}
 	gDirty = 1;
 	gDirtyPic = 1;
+	return false;
 }
 
 void generateimg()
@@ -865,6 +1211,23 @@ void generateimg()
 		}
 	}
 
+	// Keep the generated image as the source image for modifiers that
+	// resample from gSourceImageData (ScalePos), matching the loaded-image
+	// path. Without this Scale/Position had no effect on the startup fractal.
+	if (!gSourceImageData || gSourceImageX != gDevice->mXRes || gSourceImageY != gDevice->mYRes)
+	{
+		if (gSourceImageData)
+			stbi_image_free(gSourceImageData);
+		gSourceImageData = (unsigned int *)malloc((size_t)gDevice->mXRes * (size_t)gDevice->mYRes * 4);
+	}
+	gSourceImageX = gDevice->mXRes;
+	gSourceImageY = gDevice->mYRes;
+	if (gSourceImageData)
+	{
+		memcpy(gSourceImageData, gBitmapOrig, (size_t)gDevice->mXRes * (size_t)gDevice->mYRes * 4);
+		gSourceVersion++;
+	}
+
 	update_texture(gTextureOrig, gBitmapOrig);
 	gDirty = 1;
 	gDirtyPic = 1;
@@ -882,7 +1245,7 @@ void savepng(char *aFilename = nullptr)
                         "PNG (*.png)\0*.png\0"
                         "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                         "png")))
-        ;
+        {}
 
 	if (FileName)
 	{
@@ -901,7 +1264,7 @@ void savescr(char *aFilename = nullptr)
                                     "scr (*.scr)\0*.scr\0"
                                     "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                                     "scr")))
-        ;
+        {}
 
     if (FileName)
     {
@@ -921,7 +1284,7 @@ void saveh(char *aFilename = 0)
                                     "C header (*.h)\0*.h\0"
                                             "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                                     "h")))
-        ;
+        {}
 
     if (FileName)
     {
@@ -942,7 +1305,7 @@ void saveinc(char *aFilename = 0)
                                     "inc (*.inc)\0*.inc\0"
                                             "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                                     "inc")))
-        ;
+        {}
 
     if (FileName)
     {
@@ -1015,81 +1378,6 @@ void measurecrap()
 }
 */
 
-#ifdef _WIN32
-static FILE *_popen_no_window(const char *cmd, const char *mode)
-{
-	HANDLE hRead = NULL, hWrite = NULL;
-	SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
-	if (!CreatePipe(&hRead, &hWrite, &sa, 0))
-		return NULL;
-	SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
-
-	STARTUPINFOA si = {0};
-	si.cb = sizeof(si);
-	si.dwFlags = STARTF_USESTDHANDLES;
-	si.hStdOutput = hWrite;
-	si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-	// Give the child NUL stdin instead of inheriting the console: ffmpeg would
-	// otherwise poll for interactive commands ('q') and may never exit,
-	// leaking a zombie process per spawned decode.
-	HANDLE hStdin = CreateFileA("NUL", GENERIC_READ,
-		FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
-	BOOL haveNulStdin = (hStdin != INVALID_HANDLE_VALUE);
-	si.hStdInput = haveNulStdin ? hStdin : GetStdHandle(STD_INPUT_HANDLE);
-
-	char cmdline[4096];
-	_snprintf(cmdline, sizeof(cmdline), "cmd.exe /c \"%s\"", cmd);
-
-	PROCESS_INFORMATION pi = {0};
-	if (!CreateProcessA(NULL, cmdline, NULL, NULL, TRUE,
-		CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
-	{
-		if (haveNulStdin) CloseHandle(hStdin);
-		CloseHandle(hRead); CloseHandle(hWrite);
-		return NULL;
-	}
-	CloseHandle(hWrite);
-	if (haveNulStdin) CloseHandle(hStdin); // child keeps its own dup
-	CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
-
-	int fd = _open_osfhandle((intptr_t)hRead, _O_BINARY);
-	if (fd < 0) { CloseHandle(hRead); return NULL; }
-	FILE *f = _fdopen(fd, mode);
-	if (!f) { _close(fd); return NULL; }
-	return f;
-}
-#endif
-
-char *run_pipe(const char *cmd)
-{
-#ifdef _WIN32
-	FILE *f = _popen_no_window(cmd, "rt");
-#else
-	FILE *f = popen(cmd, "r");
-#endif
-	if (!f) return 0;
-	static char buf[4096];
-	buf[0] = 0;
-	// Read the full output (may span multiple lines for combined queries, 2.4)
-	size_t used = 0;
-	while (used + 2 < sizeof(buf) && fgets(buf + used, (int)(sizeof(buf) - used), f))
-		used = strlen(buf);
-#ifdef _WIN32
-	// NOTE: fclose, not _pclose: the stream comes from _open_osfhandle+_fdopen,
-	// not _popen. _pclose leaks one CRT fd per call here (fd table exhausts
-	// at 512 -> decoding dies after ~500 frames). fclose releases the fd.
-	fclose(f);
-#else
-	pclose(f);
-#endif
-	if (buf[0] == 0) return 0;
-	// trim newline
-	size_t len = strlen(buf);
-	while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-		buf[--len] = 0;
-	return buf;
-}
-
 // Forward declarations for keyframe functions (defined after load_video)
 static void keyframe_clear();
 static void keyframe_load_sidecar();
@@ -1109,11 +1397,7 @@ static void pipe_ensure_dir(const char *path)
 {
 	if (!path || !path[0])
 		return;
-#ifdef _WIN32
-	CreateDirectoryA(path, NULL);
-#else
-	mkdir(path, 0755);
-#endif
+	platform::ensure_dir(path);
 }
 
 // Save one processed frame: raw device dump (frame%06d.<dumpext>) and/or PNG.
@@ -1147,6 +1431,167 @@ static void pipe_dump_frame(int frame)
 	}
 }
 
+// ---------- Multithreaded --pipe workers (P2) ----------
+// Each worker thread owns a ProcContext with its own Device, modifier stack
+// and frame buffers (all processing globals are thread_local via gProcCtx).
+struct PipeWorkerSlot
+{
+	std::mutex m;
+	std::condition_variable cv;
+	std::thread th;
+	std::vector<unsigned char> in;
+	std::vector<unsigned char> out;
+	bool job = false;
+	bool done = false;
+	bool stop = false;
+	bool pending = false;
+};
+
+static std::string make_processing_snapshot()
+{
+	build_applystack();
+	JSON_Value *v = json_value_init_object();
+	if (!v) return std::string();
+	serialize_snapshot_to_json(json_value_get_object(v));
+	char *s = json_serialize_to_string(v);
+	std::string out = s ? s : "";
+	if (s) json_free_serialized_string(s);
+	json_value_free(v);
+	return out;
+}
+
+static int run_pipe_workers(int workers, int dw, int dh, int sw, int sh, int dpixels, int spixels)
+{
+	std::string snapshot = make_processing_snapshot();
+	ensure_spec_pal_tables();
+	std::vector<PipeWorkerSlot*> slots((size_t)workers);
+	for (int wi = 0; wi < workers; wi++)
+	{
+		PipeWorkerSlot *sl = new PipeWorkerSlot();
+		slots[(size_t)wi] = sl;
+		sl->out.resize((size_t)dpixels * 4);
+		sl->th = std::thread([sl, snapshot, dw, dh, sw, sh, dpixels, spixels]()
+		{
+			ProcContext *ctx = new ProcContext();
+			gProcCtx = ctx;
+			JSON_Value *rv = json_parse_string(snapshot.c_str());
+			if (rv)
+			{
+				JSON_Object *ro = json_value_get_object(rv);
+				if (ro) deserialize_snapshot_from_json(ro);
+				json_value_free(rv);
+			}
+			build_applystack();
+			ctx->dirty = 0;
+			ctx->dirtyPic = 0;
+			unsigned int *srcBuf = 0;
+			int srcCap = 0;
+			for (;;)
+			{
+				std::unique_lock<std::mutex> lk(sl->m);
+				sl->cv.wait(lk, [&] { return sl->job || sl->stop; });
+				if (sl->stop && !sl->job) break;
+				lk.unlock();
+				if ((int)sl->in.size() == spixels * 3 && ctx->device)
+				{
+					ctx->sourceImageX = sw;
+					ctx->sourceImageY = sh;
+					if (srcCap < spixels)
+					{
+						free(srcBuf);
+						srcBuf = (unsigned int *)malloc((size_t)spixels * 4);
+						srcCap = spixels;
+					}
+					ctx->sourceImageData = srcBuf;
+					if (srcBuf)
+						core::rgb24_to_word(spixels, sl->in.data(), srcBuf);
+					gSourceVersion++;
+					if (sw == dw && sh == dh && srcBuf)
+						memcpy(ctx->bitmapOrig, srcBuf, (size_t)dpixels * 4);
+					else
+					{
+						for (int y = 0; y < dh; y++)
+							for (int x = 0; x < dw; x++)
+							{
+								unsigned int pix = 0xff000000;
+								if (srcBuf && x < sw && y < sh)
+									pix = srcBuf[y * sw + x];
+								ctx->bitmapOrig[y * dw + x] = pix;
+							}
+					}
+					ctx->dirty = 1;
+					ctx->dirtyPic = 1;
+					process_image();
+					ctx->device->filter();
+					core::words_to_rgba_bytes(dpixels, ctx->bitmapSpec, sl->out.data());
+				}
+				lk.lock();
+				sl->in.clear();
+				sl->job = false;
+				sl->done = true;
+				sl->cv.notify_all();
+			}
+			clear_modifiers();
+			if (ctx->device) { delete ctx->device; ctx->device = 0; }
+			free(srcBuf);
+			gProcCtx = 0;
+			delete ctx;
+		});
+	}
+
+	std::vector<unsigned char> readBuf((size_t)spixels * 3);
+	int frame = 0, nextFlush = 0;
+	while (fread(readBuf.data(), 1, (size_t)spixels * 3, stdin) == (size_t)(spixels * 3))
+	{
+		PipeWorkerSlot *sl = slots[(size_t)(frame % workers)];
+		{
+			std::unique_lock<std::mutex> lk(sl->m);
+			sl->cv.wait(lk, [&] { return !sl->pending || sl->done; });
+			if (sl->pending && sl->done)
+			{
+				fwrite(sl->out.data(), 1, (size_t)dpixels * 4, stdout);
+				sl->pending = false;
+				sl->done = false;
+				nextFlush++;
+			}
+			sl->in.assign(readBuf.begin(), readBuf.end());
+			sl->job = true;
+			sl->done = false;
+			sl->pending = true;
+		}
+		sl->cv.notify_one();
+		frame++;
+	}
+	while (nextFlush < frame)
+	{
+		PipeWorkerSlot *sl = slots[(size_t)(nextFlush % workers)];
+		{
+			std::unique_lock<std::mutex> lk(sl->m);
+			sl->cv.wait(lk, [&] { return !sl->pending || sl->done; });
+			if (sl->pending && sl->done)
+			{
+				fwrite(sl->out.data(), 1, (size_t)dpixels * 4, stdout);
+				sl->pending = false;
+				sl->done = false;
+			}
+		}
+		nextFlush++;
+	}
+	fflush(stdout);
+	for (int wi = 0; wi < workers; wi++)
+	{
+		PipeWorkerSlot *sl = slots[(size_t)wi];
+		{
+			std::lock_guard<std::mutex> lk(sl->m);
+			sl->stop = true;
+		}
+		sl->cv.notify_one();
+		sl->th.join();
+		delete sl;
+	}
+	return frame;
+}
+
 void pipe_loop()
 {
 	int dw = gDevice->mXRes;
@@ -1156,44 +1601,16 @@ void pipe_loop()
 	fprintf(stderr, "DIAG: pipe_loop() device=%s res=%dx%d pipeRes=%dx%d\n",
 		gDevice ? gDevice->getname() : "NULL", dw, dh, gPipeWidth, gPipeHeight);
 
-	// Load keyframes if provided via --keys
+	// Load keyframes if provided via --keys. The shared loader sorts by
+	// frame and drops duplicate frames so step/interpolation lookups work
+	// regardless of entry order in the file.
 	bool hasKeys = false;
 	if (gPipeKeysPath[0])
 	{
-		// Parse keyframe file directly (not via sidecar path logic)
-		JSON_Value *kv = json_parse_file(gPipeKeysPath);
-		if (kv)
-		{
-			JSON_Object *ko = json_value_get_object(kv);
-			JSON_Array *karr = json_object_get_array(ko, "Keys");
-			if (karr)
-			{
-				int count = json_array_get_count(karr);
-				for (int i = 0; i < count && gKeyframeCount < KEYFRAME_MAX; i++)
-				{
-					JSON_Object *entry = json_array_get_object(karr, i);
-					int frame = (int)json_object_dotget_number(entry, "frame");
-
-					JSON_Value *snap = json_value_init_object();
-					JSON_Object *snapRoot = json_value_get_object(snap);
-					size_t fieldCount = json_object_get_count(entry);
-					for (size_t j = 0; j < fieldCount; j++)
-					{
-						const char *key = json_object_get_name(entry, j);
-						JSON_Value *val = json_object_get_value(entry, key);
-						if (strcmp(key, "frame") == 0) continue;
-						json_object_set_value(snapRoot, key, json_value_deep_copy(val));
-					}
-
-					gKeyframes[gKeyframeCount].frame = frame;
-					gKeyframes[gKeyframeCount].snapshot = snap;
-					gKeyframeCount++;
-				}
-				hasKeys = gKeyframeCount > 0;
-				fprintf(stderr, "DIAG: pipe_loop() loaded %d keyframes from %s\n", gKeyframeCount, gPipeKeysPath);
-			}
-			json_value_free(kv);
-		}
+		int loaded = keyframe_load_keys_file(gPipeKeysPath);
+		hasKeys = loaded > 0;
+		if (hasKeys)
+			fprintf(stderr, "DIAG: pipe_loop() loaded %d keyframes from %s\n", loaded, gPipeKeysPath);
 	}
 
 	{
@@ -1203,10 +1620,7 @@ void pipe_loop()
 		fprintf(stderr, "DIAG: pipe_loop() modifier count = %d\n", mc);
 	}
 
-#ifdef _WIN32
-	_setmode(_fileno(stdin), _O_BINARY);
-	_setmode(_fileno(stdout), _O_BINARY);
-#endif
+	platform::set_binary_stdio();
 
 	// Large buffer for stdin (read frames from decoder), default stdout (fflush per frame)
 	setvbuf(stdin, NULL, _IOFBF, 16 * 1024 * 1024);
@@ -1216,42 +1630,56 @@ void pipe_loop()
 	int sh = gPipeHeight > 0 ? gPipeHeight : dh;
 	int spixels = sw * sh;
 
+	// Multithreaded path (P2): disabled for keyframe switching and frame dumps,
+	// which need the serial main-context path.
+	int workers = gPipeWorkers;
+	if (workers > 64) workers = 64;
+	if (workers > 1 && !hasKeys && !gPipeDumpScrDir[0] && !gPipeDumpPngDir[0])
+	{
+		int n = run_pipe_workers(workers, dw, dh, sw, sh, dpixels, spixels);
+		fprintf(stderr, "DIAG: pipe_loop() workers=%d processed %d frames\n", workers, n);
+		return;
+	}
+
 	unsigned char *buf = new unsigned char[spixels * 3];
 	unsigned char *frame_out = new unsigned char[dpixels * 4];
+	unsigned int *sourceBuf = 0;
+	int sourceCap = 0;
 	int frameCount = 0;
 	while (fread(buf, 1, spixels * 3, stdin) == (size_t)(spixels * 3))
 	{
-		// Store full-resolution source for modifiers (ScalePos etc.)
-		if (gSourceImageData)
-			stbi_image_free(gSourceImageData);
-		gSourceImageData = (unsigned int *)malloc(sw * sh * 4);
+		// Store full-resolution source for modifiers (ScalePos etc.).
+		// The buffer is reused across frames; only grow it when the input
+		// resolution increases.
+		if (sourceCap < spixels)
+		{
+			free(sourceBuf);
+			sourceBuf = (unsigned int *)malloc((size_t)spixels * 4);
+			sourceCap = spixels;
+		}
+		gSourceImageData = sourceBuf;
 		gSourceImageX = sw;
 		gSourceImageY = sh;
 		if (gSourceImageData)
-		{
-			for (int i = 0; i < spixels; i++)
-			{
-				int r = buf[i * 3 + 0];
-				int g = buf[i * 3 + 1];
-				int b = buf[i * 3 + 2];
-				gSourceImageData[i] = r | (g << 8) | (b << 16) | 0xff000000;
-			}
-		}
+			core::rgb24_to_word(spixels, buf, gSourceImageData);
+			gSourceVersion++;
 
 		// Copy center-clipped version into device buffer
-		for (int y = 0; y < dh; y++)
+		if (sw == dw && sh == dh && gSourceImageData)
 		{
-			for (int x = 0; x < dw; x++)
+			memcpy(gBitmapOrig, gSourceImageData, (size_t)dpixels * 4);
+		}
+		else
+		{
+			for (int y = 0; y < dh; y++)
 			{
-				int pix = 0xff000000;
-				if (x < sw && y < sh)
+				for (int x = 0; x < dw; x++)
 				{
-					int r = buf[(y * sw + x) * 3 + 0];
-					int g = buf[(y * sw + x) * 3 + 1];
-					int b = buf[(y * sw + x) * 3 + 2];
-					pix = r | (g << 8) | (b << 16) | 0xff000000;
+					unsigned int pix = 0xff000000;
+					if (x < sw && y < sh && gSourceImageData)
+						pix = gSourceImageData[y * sw + x];
+					gBitmapOrig[y * dw + x] = pix;
 				}
-				gBitmapOrig[y * dw + x] = pix;
 			}
 		}
 
@@ -1269,14 +1697,7 @@ void pipe_loop()
 		gDirtyPic = 0;
 
 		// Build RGBA output buffer: one fwrite + fflush per frame
-		for (int i = 0; i < dpixels; i++)
-		{
-			unsigned int c = gBitmapSpec[i];
-			frame_out[i * 4 + 0] = (unsigned char)(c & 0xff);
-			frame_out[i * 4 + 1] = (unsigned char)((c >> 8) & 0xff);
-			frame_out[i * 4 + 2] = (unsigned char)((c >> 16) & 0xff);
-			frame_out[i * 4 + 3] = 0xff;
-		}
+		core::words_to_rgba_bytes(dpixels, gBitmapSpec, frame_out);
 		fwrite(frame_out, 1, dpixels * 4, stdout);
 		fflush(stdout);
 		frameCount++;
@@ -1284,13 +1705,589 @@ void pipe_loop()
 	delete[] frame_out;
 	fprintf(stderr, "DIAG: pipe_loop() processed %d frames\n", frameCount);
 	delete[] buf;
+	free(sourceBuf);
+	gSourceImageData = 0;
+}
+
+// Updates the cell inspector target from the currently hovered preview image
+// (main Original/Modified/Result views). view: 0=Result, 1=Modified, 2=Original.
+static void update_hover_cell_from_item(int view)
+{
+	if (!gDevice) return;
+	ImVec2 mn = ImGui::GetItemRectMin();
+	ImVec2 mx = ImGui::GetItemRectMax();
+	ImVec2 mp = ImGui::GetMousePos();
+	float w = mx.x - mn.x, h = mx.y - mn.y;
+	if (w <= 0.0f || h <= 0.0f) return;
+	int px = (int)((mp.x - mn.x) / w * (float)gDevice->mXRes);
+	int py = (int)((mp.y - mn.y) / h * (float)gDevice->mYRes);
+	if (px < 0) px = 0;
+	if (px >= gDevice->mXRes) px = gDevice->mXRes - 1;
+	if (py < 0) py = 0;
+	if (py >= gDevice->mYRes) py = gDevice->mYRes - 1;
+	int cellht = gDevice->cell_height();
+	if (cellht < 1) cellht = 8;
+	gHoverCellX = px / 8;
+	gHoverCellY = py / cellht;
+	gHoverView = view;
+}
+
+// True when the live Device+Stack state differs from the keyframe at frame.
+static bool keyframe_live_differs_from_key(int frame)
+{
+	int idx = keyframe_find_exact(frame);
+	if (idx < 0 || !gKeyframes[idx].snapshot) return false;
+	build_applystack();
+	JSON_Value *live = json_value_init_object();
+	if (!live) return false;
+	serialize_snapshot_to_json(json_value_get_object(live));
+	int eq = json_value_equals(live, gKeyframes[idx].snapshot);
+	json_value_free(live);
+	return eq == 0;
+}
+
+// ---------- Custom palette (P4) ----------
+static int sDefaultSpeccyPalette[208];
+static int sDefaultC64Palette[16];
+
+static void palette_save_defaults()
+{
+	memcpy(sDefaultSpeccyPalette, gSpeccyPalette, sizeof(sDefaultSpeccyPalette));
+	memcpy(sDefaultC64Palette, gC64Palette, sizeof(sDefaultC64Palette));
+}
+
+static void palette_get_info(int **arr, int *offset, int *count)
+{
+	if (gDeviceId >= 3)
+	{
+		*arr = gC64Palette;
+		*offset = 0;
+		*count = 16;
+	}
+	else
+	{
+		*arr = gSpeccyPalette;
+		if (gDeviceId == 1) { *offset = 16; *count = 192; }
+		else { *offset = 0; *count = 16; }
+	}
+}
+
+static void palette_changed()
+{
+	gPaletteVersion++;
+	gDirty = 1;
+}
+
+static void palette_reset_defaults()
+{
+	int *arr = 0; int offset = 0, count = 0;
+	palette_get_info(&arr, &offset, &count);
+	if (gDeviceId >= 3)
+		memcpy(arr + offset, sDefaultC64Palette, sizeof(int) * 16);
+	else if (gDeviceId == 1)
+		memcpy(arr + offset, sDefaultSpeccyPalette + 16, sizeof(int) * 192);
+	else
+		memcpy(arr + offset, sDefaultSpeccyPalette, sizeof(int) * 16);
+	palette_changed();
+	ui_status_set(1, "Palette reset to defaults");
+}
+
+static void palette_export_json()
+{
+	int *arr = 0; int offset = 0, count = 0;
+	palette_get_info(&arr, &offset, &count);
+	const char *fn = saveDialog("Export palette",
+		"Image Spectrumizer palette (*.json)\0*.json\0All Files (" ALL_FILES ")\0" ALL_FILES "\0\0", "json");
+	if (!fn) return;
+	JSON_Value *v = json_value_init_object();
+	JSON_Object *o = json_value_get_object(v);
+	json_object_dotset_string(o, "Palette.Device", gDevice->getname());
+	json_object_dotset_number(o, "Palette.Count", count);
+	JSON_Value *colorsVal = json_value_init_array();
+	JSON_Array *colors = json_value_get_array(colorsVal);
+	char hex[16];
+	for (int i = 0; i < count; i++)
+	{
+		int w = arr[offset + i];
+		snprintf(hex, sizeof(hex), "%02X%02X%02X", w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff);
+		JSON_Value *cv = json_value_init_string(hex);
+		json_array_append_value(colors, cv);
+	}
+	json_object_set_value(o, "Palette.Colors", colorsVal);
+	json_serialize_to_file_pretty(v, fn);
+	json_value_free(v);
+	ui_status_set(3, "Palette exported: %s", platform::path_basename(fn).c_str());
+}
+
+static void palette_import_json()
+{
+	const char *fn = openDialog("Import palette",
+		"Image Spectrumizer palette (*.json)\0*.json\0All Files (" ALL_FILES ")\0" ALL_FILES "\0\0");
+	if (!fn) return;
+	JSON_Value *v = json_parse_file(fn);
+	if (!v) { ui_status_set(2, "Invalid palette file"); return; }
+	JSON_Object *o = json_value_get_object(v);
+	int *arr = 0; int offset = 0, count = 0;
+	palette_get_info(&arr, &offset, &count);
+	JSON_Array *colors = o ? json_object_dotget_array(o, "Palette.Colors") : NULL;
+	int n = colors ? (int)json_array_get_count(colors) : 0;
+	if (!colors || n != count)
+	{
+		ui_status_set(2, "Palette size mismatch (expected %d colors)", count);
+		json_value_free(v);
+		return;
+	}
+	int applied = 0;
+	for (int i = 0; i < count; i++)
+	{
+		const char *s = json_array_get_string(colors, (size_t)i);
+		if (!s) continue;
+		unsigned long rgb = strtoul(s, NULL, 16);
+		int r = (int)((rgb >> 16) & 0xff);
+		int g = (int)((rgb >> 8) & 0xff);
+		int b = (int)(rgb & 0xff);
+		arr[offset + i] = (int)(r | (g << 8) | (b << 16));
+		applied++;
+	}
+	json_value_free(v);
+	if (applied > 0)
+	{
+		palette_changed();
+		ui_status_set(3, "Palette imported: %s (%d colors)", platform::path_basename(fn).c_str(), applied);
+	}
+}
+
+// ---------- Asynchronous GUI preview (P2) ----------
+struct PreviewAsyncState
+{
+	std::mutex m;
+	std::condition_variable cv;
+	std::thread th;
+	bool started = false;
+	bool stop = false;
+	bool hasPending = false;
+	unsigned int pendingGen = 0;
+	std::string pendingSnapshot;
+	std::vector<unsigned int> pendingSrc;
+	int psw = 0, psh = 0;
+	bool hasResult = false;
+	unsigned int resultGen = 0;
+	int rw = 0, rh = 0;
+	std::vector<unsigned int> rOrig, rProc, rSpec;
+	std::vector<unsigned char> rDevState;
+	unsigned int nextGen = 0;
+};
+static PreviewAsyncState gPreviewAsync;
+
+static void preview_async_thread()
+{
+	ProcContext *ctx = new ProcContext();
+	gProcCtx = ctx;
+	unsigned int *srcBuf = 0;
+	int srcCap = 0;
+	std::string workerSnapshot;
+	for (;;)
+	{
+		std::string snap;
+		std::vector<unsigned int> src;
+		int sw = 0, sh = 0;
+		unsigned int gen = 0;
+		{
+			std::unique_lock<std::mutex> lk(gPreviewAsync.m);
+			gPreviewAsync.cv.wait(lk, [&] { return gPreviewAsync.stop || gPreviewAsync.hasPending; });
+			if (gPreviewAsync.stop && !gPreviewAsync.hasPending) break;
+			snap = std::move(gPreviewAsync.pendingSnapshot);
+			src = std::move(gPreviewAsync.pendingSrc);
+			sw = gPreviewAsync.psw;
+			sh = gPreviewAsync.psh;
+			gen = gPreviewAsync.pendingGen;
+			gPreviewAsync.hasPending = false;
+		}
+		if (ctx->device == 0 || snap != workerSnapshot)
+		{
+			JSON_Value *rv = json_parse_string(snap.c_str());
+			if (rv)
+			{
+				JSON_Object *ro = json_value_get_object(rv);
+				if (ro) deserialize_snapshot_from_json(ro);
+				json_value_free(rv);
+			}
+			build_applystack();
+			workerSnapshot = snap;
+		}
+		ctx->dirty = 0;
+		ctx->dirtyPic = 0;
+		if (ctx->device && sw > 0 && sh > 0)
+		{
+			int n = sw * sh;
+			if (srcCap < n)
+			{
+				free(srcBuf);
+				srcBuf = (unsigned int *)malloc((size_t)n * 4);
+				srcCap = n;
+			}
+			ctx->sourceImageX = sw;
+			ctx->sourceImageY = sh;
+			ctx->sourceImageData = srcBuf;
+			if (srcBuf && (int)src.size() >= n)
+				memcpy(srcBuf, src.data(), (size_t)n * 4);
+			int dw = ctx->device->mXRes, dh = ctx->device->mYRes;
+			int dp = dw * dh;
+			if (sw == dw && sh == dh && srcBuf)
+				memcpy(ctx->bitmapOrig, srcBuf, (size_t)dp * 4);
+			else
+			{
+				for (int y = 0; y < dh; y++)
+					for (int x = 0; x < dw; x++)
+						ctx->bitmapOrig[y * dw + x] = (srcBuf && x < sw && y < sh)
+							? srcBuf[y * sw + x] : 0xff000000u;
+			}
+			ctx->dirty = 1;
+			ctx->dirtyPic = 1;
+			// New source frame in this worker: invalidate per-thread modifiers
+			// caches (ScalePos resample cache is keyed by gSourceVersion).
+			gSourceVersion++;
+			process_image();
+			ctx->device->filter();
+			std::vector<unsigned int> ro(ctx->bitmapOrig, ctx->bitmapOrig + dp);
+			std::vector<unsigned int> rp(ctx->bitmapProc, ctx->bitmapProc + dp);
+			std::vector<unsigned int> rs(ctx->bitmapSpec, ctx->bitmapSpec + dp);
+			std::vector<unsigned char> rst;
+			ctx->device->snapshot_preview_state(rst);
+			{
+				std::lock_guard<std::mutex> lk(gPreviewAsync.m);
+				gPreviewAsync.resultGen = gen;
+				gPreviewAsync.rw = dw;
+				gPreviewAsync.rh = dh;
+				gPreviewAsync.rOrig.swap(ro);
+				gPreviewAsync.rProc.swap(rp);
+				gPreviewAsync.rSpec.swap(rs);
+				gPreviewAsync.rDevState.swap(rst);
+				gPreviewAsync.hasResult = true;
+			}
+		}
+	}
+	clear_modifiers();
+	if (ctx->device) { delete ctx->device; ctx->device = 0; }
+	free(srcBuf);
+	gProcCtx = 0;
+	delete ctx;
+}
+
+static void preview_async_submit()
+{
+	if (!gPreviewAsync.started)
+	{
+		gPreviewAsync.started = true;
+		gPreviewAsync.stop = false;
+		gPreviewAsync.th = std::thread(preview_async_thread);
+	}
+	if (!gSourceImageData || !gDevice) return;
+	std::string snap = make_processing_snapshot();
+	std::lock_guard<std::mutex> lk(gPreviewAsync.m);
+	gPreviewAsync.pendingSnapshot = snap;
+	gPreviewAsync.psw = gSourceImageX;
+	gPreviewAsync.psh = gSourceImageY;
+	int n = gSourceImageX * gSourceImageY;
+	if (n > 0)
+		gPreviewAsync.pendingSrc.assign(gSourceImageData, gSourceImageData + n);
+	gPreviewAsync.pendingGen = ++gPreviewAsync.nextGen;
+	gPreviewAsync.hasPending = true;
+	gPreviewAsync.cv.notify_one();
+}
+
+static void preview_async_poll()
+{
+	if (!gPreviewAsync.started) return;
+	std::vector<unsigned int> ro, rp, rs;
+	std::vector<unsigned char> rst;
+	int rw = 0, rh = 0;
+	unsigned int gen = 0;
+	{
+		std::lock_guard<std::mutex> lk(gPreviewAsync.m);
+		if (!gPreviewAsync.hasResult) return;
+		gPreviewAsync.hasResult = false;
+		gen = gPreviewAsync.resultGen;
+		rw = gPreviewAsync.rw;
+		rh = gPreviewAsync.rh;
+		ro.swap(gPreviewAsync.rOrig);
+		rp.swap(gPreviewAsync.rProc);
+		rs.swap(gPreviewAsync.rSpec);
+		rst.swap(gPreviewAsync.rDevState);
+	}
+	if (gen != gPreviewAsync.nextGen) return; // stale (dropped frame)
+	if (!gDevice || gDevice->mXRes != rw || gDevice->mYRes != rh) return;
+	int n = rw * rh;
+	if ((int)ro.size() != n || (int)rp.size() != n || (int)rs.size() != n) return;
+	memcpy(gBitmapOrig, ro.data(), (size_t)n * 4);
+	memcpy(gBitmapProc, rp.data(), (size_t)n * 4);
+	memcpy(gBitmapSpec, rs.data(), (size_t)n * 4);
+	gDevice->restore_preview_state(rst);
+	gImageEpoch++;
+	update_texture(gTextureOrig, gBitmapOrig);
+	update_texture(gTextureProc, gBitmapProc);
+	update_texture(gTextureSpec, gBitmapSpec);
+	gHistCacheValid = false;
+}
+
+static void preview_async_stop()
+{
+	if (!gPreviewAsync.started) return;
+	{
+		std::lock_guard<std::mutex> lk(gPreviewAsync.m);
+		gPreviewAsync.stop = true;
+	}
+	gPreviewAsync.cv.notify_one();
+	if (gPreviewAsync.th.joinable())
+		gPreviewAsync.th.join();
+	gPreviewAsync.started = false;
+}
+
+static void apply_ui_style()
+{
+	ImGuiStyle st = ImGuiStyle();
+	ImGui::GetStyle() = st;
+	if (gOptTheme == 1) ImGui::StyleColorsDark();
+	else if (gOptTheme == 2) ImGui::StyleColorsLight();
+	else ImGui::StyleColorsClassic();
+	if (gOptUiScale < 0.75f) gOptUiScale = 0.75f;
+	if (gOptUiScale > 2.0f) gOptUiScale = 2.0f;
+	ImGui::GetStyle().FontScaleMain = gOptUiScale;
+	ImGui::GetStyle().ScaleAllSizes(gOptUiScale);
+}
+
+static int batch_format_kind(const std::string &fmt)
+{
+	if (fmt == "png") return 0;
+	if (fmt == "scr") return 1;
+	if (fmt == "h") return 2;
+	if (fmt == "inc") return 3;
+	return -1;
+}
+
+static const char *batch_format_ext(int kind)
+{
+	if (kind == 0) return "png";
+	if (kind == 1) return gDevice->dumpext();
+	if (kind == 2) return "h";
+	return "inc";
+}
+
+static void batch_export_one(int kind, const char *outPath)
+{
+	if (kind == 0) savepng((char *)outPath);
+	else if (kind == 1) savescr((char *)outPath);
+	else if (kind == 2) saveh((char *)outPath);
+	else saveinc((char *)outPath);
+}
+
+// --batch-stdin: read JSON lines {"input":"...","output":"...","format":"png"}
+// from stdin, apply the loaded workspace/preset and write each result.
+static int run_batch_stdin()
+{
+	char line[4096];
+	int ok = 0, failed = 0;
+	while (fgets(line, sizeof(line), stdin))
+	{
+		size_t len = strlen(line);
+		while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' '))
+			line[--len] = 0;
+		if (len == 0) continue;
+		JSON_Value *v = json_parse_string(line);
+		if (!v)
+		{
+			fprintf(stderr, "batch-stdin: invalid JSON line\n");
+			failed++;
+			continue;
+		}
+		JSON_Object *o = json_value_get_object(v);
+		const char *inPath = o ? json_object_get_string(o, "input") : NULL;
+		const char *outPath = o ? json_object_get_string(o, "output") : NULL;
+		const char *fmt = o ? json_object_get_string(o, "format") : NULL;
+		int kind = batch_format_kind(fmt ? fmt : "png");
+		if (!inPath || !outPath || kind < 0)
+		{
+			fprintf(stderr, "batch-stdin: missing input/output or bad format\n");
+			json_value_free(v);
+			failed++;
+			continue;
+		}
+		// Ensure parent directory exists for the output file.
+		std::string outParent = std::filesystem::u8path(outPath).parent_path().u8string();
+		if (!outParent.empty())
+			platform::ensure_dir(outParent);
+		if (!loadimg((char *)inPath))
+		{
+			fprintf(stderr, "batch-stdin: failed to load '%s'\n", inPath);
+			failed++;
+		}
+		else
+		{
+			process_image();
+			gDevice->filter();
+			batch_export_one(kind, outPath);
+			ok++;
+		}
+		json_value_free(v);
+	}
+	fprintf(stderr, "batch-stdin: %d converted, %d failed\n", ok, failed);
+	return failed ? 1 : 0;
+}
+
+// Batch folder conversion (P4): process every image in inDir and write the
+// selected export format into outDir. No GUI / SDL required.
+static int run_batch_convert(const std::string &inDir, const std::string &outDir, const std::string &fmt, bool recursive)
+{
+	int kind = batch_format_kind(fmt);
+	if (kind < 0)
+	{
+		fprintf(stderr, "batch: unknown format '%s' (use png|scr|h|inc)\n", fmt.c_str());
+		return 2;
+	}
+	const char *ext = batch_format_ext(kind);
+	std::error_code ec;
+	std::filesystem::path root = std::filesystem::u8path(inDir);
+	if (!std::filesystem::is_directory(root, ec))
+	{
+		fprintf(stderr, "batch: input directory not found: %s\n", inDir.c_str());
+		return 1;
+	}
+	if (!platform::ensure_dir(outDir))
+	{
+		fprintf(stderr, "batch: cannot create output directory: %s\n", outDir.c_str());
+		return 1;
+	}
+	std::vector<std::filesystem::path> files;
+	if (recursive)
+	{
+		for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+		{
+			std::error_code fec;
+			if (it->is_regular_file(fec))
+				files.push_back(it->path());
+		}
+	}
+	else
+	{
+		for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+		{
+			std::error_code fec;
+			if (it->is_regular_file(fec))
+				files.push_back(it->path());
+		}
+	}
+	std::sort(files.begin(), files.end());
+	int ok = 0, failed = 0;
+	std::filesystem::path outRoot = std::filesystem::u8path(outDir);
+	for (const auto &p : files)
+	{
+		std::string inPath = p.u8string();
+		std::string extLower = platform::path_extension_lower(inPath);
+		if (extLower == ".isw" || extLower == ".json")
+			continue;
+		// Recursive mode preserves the input folder structure under outDir.
+		std::filesystem::path relPath = recursive
+			? std::filesystem::relative(p, root, ec)
+			: std::filesystem::path(p.filename());
+		std::filesystem::path outFile = outRoot / relPath;
+		outFile.replace_extension(ext);
+		std::string outPath = outFile.u8string();
+		std::string outParent = outFile.parent_path().u8string();
+		if (!outParent.empty())
+			platform::ensure_dir(outParent);
+		if (!loadimg((char *)inPath.c_str()))
+		{
+			fprintf(stderr, "batch: failed to load '%s'\n", inPath.c_str());
+			failed++;
+			continue;
+		}
+		process_image();
+		gDevice->filter();
+		batch_export_one(kind, outPath.c_str());
+		ok++;
+	}
+	fprintf(stderr, "batch: %d converted, %d failed -> %s\n", ok, failed, outDir.c_str());
+	return failed ? 1 : 0;
+}
+
+// Build the default docking layout: previews in the centre, modifier stack on
+// the right, add/options on the left, histograms/attributes at the bottom.
+static void build_default_dock_layout(ImGuiID dockspace_id)
+{
+	ImGuiViewport* vp = ImGui::GetMainViewport();
+	ImVec2 dsSize = vp->WorkSize;
+	if (dsSize.x < 200.0f || dsSize.y < 200.0f)
+		dsSize = ImVec2(1600.0f, 800.0f);
+	ImGui::DockBuilderRemoveNode(dockspace_id);
+	ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
+	ImGui::DockBuilderSetNodeSize(dockspace_id, dsSize);
+	ImGuiID dock_main = dockspace_id;
+	ImGuiID dock_left = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, 0.20f, NULL, &dock_main);
+	ImGuiID dock_right = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.38f, NULL, &dock_main);
+	ImGuiID dock_bottom = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Down, 0.26f, NULL, &dock_main);
+	ImGui::DockBuilderDockWindow("Image", dock_main);
+	ImGui::DockBuilderDockWindow("Zoomed output", dock_main);
+	ImGui::DockBuilderDockWindow("Zoomed modified", dock_main);
+	ImGui::DockBuilderDockWindow("Zoomed input", dock_main);
+	ImGui::DockBuilderDockWindow("Modifiers", dock_right);
+	ImGui::DockBuilderDockWindow("Export video", dock_right);
+	ImGui::DockBuilderDockWindow("Keyframes", dock_right);
+	ImGui::DockBuilderDockWindow("Add Modifiers", dock_left);
+	ImGui::DockBuilderDockWindow("Options", dock_left);
+	ImGui::DockBuilderDockWindow("Attrib/bitmap", dock_bottom);
+	ImGui::DockBuilderDockWindow("Histograms", dock_bottom);
+	ImGui::DockBuilderDockWindow("Cell inspector", dock_bottom);
+	ImGui::DockBuilderDockWindow("Palette editor", dock_bottom);
+	ImGui::DockBuilderFinish(dockspace_id);
 }
 
 int main(int aParamc, char**aParams)
 {
 	SDL_SysWMinfo wminfo;
 
+	gMainThreadId = std::this_thread::get_id();
 	GetCurrentDirectoryA(MAX_PATH, gStartupCwd);
+	{
+		std::string cfg = platform::user_config_dir();
+		_snprintf(gUserConfigDir, sizeof(gUserConfigDir), "%s", cfg.c_str());
+	}
+	presets_ensure_builtin();
+	core::recent::set_config_dir(gUserConfigDir[0] ? gUserConfigDir : gStartupCwd);
+	core::recent::load();
+	palette_save_defaults();
+
+	// --version / --help: no GUI or SDL needed.
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (!aParams[ai]) continue;
+		if (strcmp(aParams[ai], "--version") == 0)
+		{
+			printf("img2spec_video %s\n", PACKAGE_VERSION);
+			return 0;
+		}
+		if (strcmp(aParams[ai], "--help") == 0)
+		{
+			printf("img2spec_video %s\n\n", PACKAGE_VERSION);
+			printf("Usage: img2spec_video [input image] [workspace.isw] [options]\n\n");
+			printf("One-shot export:\n");
+			printf("  -p <file>   save PNG\n  -h <file>   save C header\n  -i <file>   save assembler include\n  -s <file>   save raw device dump\n");
+			printf("Video/pipe mode:\n");
+			printf("  --pipe --width W --height H   process raw RGB24 frames from stdin -> RGBA stdout\n");
+			printf("  --pipe-workers N              parallel frame workers for --pipe (default 1)\n");
+			printf("  --keys <file>                 keyframes JSON for per-frame switching\n");
+			printf("  --interpolate                 interpolate modifier params between keyframes\n");
+			printf("  --dump-scr <dir>              save each processed frame as raw dump\n");
+			printf("  --dump-png <dir>              save each processed frame as PNG\n");
+			printf("Presets/batch:\n");
+			printf("  --preset <file>               apply preset JSON (Device + Stack snapshot)\n");
+			printf("  --batch <in-dir> <out-dir>    convert all images in folder\n");
+			printf("  --batch-format png|scr|h|inc  batch output format (default png)\n");
+			printf("  --batch-recursive             recurse into subfolders (preserves structure)\n");
+			printf("  --batch-stdin                 read JSON lines {input,output,format} from stdin\n");
+			printf("Other:\n  --version\n  --help\n");
+			return 0;
+		}
+	}
 
 #ifdef _WIN32
 	AddVectoredExceptionHandler(0, exportVectoredHandler);
@@ -1307,28 +2304,378 @@ int main(int aParamc, char**aParams)
 		loadworkspace(convPath);
 	}
 
-	// Pre-scan: detect --pipe mode
-	pipe_mode = 0;
-	for (int i = 1; i < aParamc; i++)
+	// Parse CLI before touching SDL/OpenGL: --pipe and one-shot exports
+	// (-p/-h/-i/-s) never initialize the GUI.
+	core::CliOptions opts = core::parse_cli(aParamc, aParams);
+	pipe_mode = opts.pipe_mode ? 1 : 0;
+	gPipeWidth = opts.pipe_width;
+	gPipeHeight = opts.pipe_height;
+	gPipeWorkers = (opts.pipe_workers > 0) ? opts.pipe_workers : 1;
+	if (!opts.keys_path.empty())
+		_snprintf(gPipeKeysPath, sizeof(gPipeKeysPath), "%s", opts.keys_path.c_str());
+	if (!opts.dump_scr_dir.empty())
 	{
-		if (strcmp(aParams[i], "--pipe") == 0)
-			pipe_mode = 1;
+		_snprintf(gPipeDumpScrDir, sizeof(gPipeDumpScrDir), "%s", opts.dump_scr_dir.c_str());
+		pipe_ensure_dir(gPipeDumpScrDir);
 	}
+	if (!opts.dump_png_dir.empty())
+	{
+		_snprintf(gPipeDumpPngDir, sizeof(gPipeDumpPngDir), "%s", opts.dump_png_dir.c_str());
+		pipe_ensure_dir(gPipeDumpPngDir);
+	}
+	if (opts.interpolate)
+		gOptInterpolateKeys = 1;
+
+	for (size_t pi = 0; pi < opts.positional.size(); ++pi)
+	{
+		const std::string& arg = opts.positional[pi];
+		fprintf(stderr, "DIAG: main() loading arg '%s'\n", arg.c_str());
+		// Dispatch by extension so .isw workspaces are never passed to the
+		// image decoder (removes the 16x20ms retry delay on workspace loads).
+		if (platform::path_extension_lower(arg) == ".isw")
+		{
+			loadworkspace((char*)arg.c_str());
+		}
+		else
+		{
+			if (!loadimg((char*)arg.c_str()))
+				loadworkspace((char*)arg.c_str());
+		}
+	}
+
+	if (!opts.preset_path.empty())
+	{
+		if (!loadpreset_file(opts.preset_path.c_str()))
+			fprintf(stderr, "DIAG: main() preset load failed: %s\n", opts.preset_path.c_str());
+	}
+
+	if (opts.batch_stdin)
+		return run_batch_stdin();
+
+	if (!opts.batch_in.empty() && !opts.batch_out.empty())
+		return run_batch_convert(opts.batch_in, opts.batch_out, opts.batch_format, opts.batch_recursive);
+
+	// --pipe mode: workspace loaded above, now enter pipe loop (no SDL/GL)
+	if (pipe_mode)
+	{
+		fprintf(stderr, "DIAG: main() --pipe mode, device=%s res=%dx%d gPipeWidth=%d gPipeHeight=%d\n",
+			gDevice ? gDevice->getname() : "NULL",
+			gDevice ? gDevice->mXRes : 0,
+			gDevice ? gDevice->mYRes : 0,
+			gPipeWidth, gPipeHeight);
+		pipe_loop();
+		return 0;
+	}
+
+	// One-shot CLI export: process and write without initializing SDL/OpenGL.
+	if (opts.export_kind != core::EXPORT_NONE)
+	{
+		if (opts.export_path.empty())
+			return 0;
+		process_image();
+		gDevice->filter();
+		switch (opts.export_kind)
+		{
+		case core::EXPORT_PNG: savepng((char*)opts.export_path.c_str()); break;
+		case core::EXPORT_HEADER: saveh((char*)opts.export_path.c_str()); break;
+		case core::EXPORT_INCLUDE: saveinc((char*)opts.export_path.c_str()); break;
+		case core::EXPORT_SCR: savescr((char*)opts.export_path.c_str()); break;
+		}
+		return 0;
+	}
+
+	// Hidden workspace autosave save/load self-test (CTest autosave_selftest).
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--autosave-selftest") == 0)
+		{
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			gDeviceId = 0;
+			RGBModifier *rgb = new RGBModifier;
+			rgb->mR = 0.33f;
+			addModifier(rgb);
+			std::string path = platform::path_join(
+				gUserConfigDir[0] ? gUserConfigDir : gStartupCwd, "_selftest_autosave.isw");
+			if (!saveworkspace_to(path.c_str()))
+			{
+				fprintf(stderr, "FAIL autosave: saveworkspace_to failed\n");
+				return 1;
+			}
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			loadworkspace((char *)path.c_str());
+			platform::remove_file(path);
+			RGBModifier *r = dynamic_cast<RGBModifier*>(gModifierRoot);
+			if (!r || fabs(r->mR - 0.33f) > 1e-4f)
+			{
+				fprintf(stderr, "FAIL autosave: restored state mismatch\n");
+				return 1;
+			}
+			fprintf(stderr, "PASS autosave: workspace save/load roundtrip ok\n");
+			return 0;
+		}
+	}
+
+	// Hidden cell inspector self-test (CTest cell_selftest); no window required.
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--cell-selftest") == 0)
+		{
+			clear_modifiers();
+			delete gDevice;
+			ZXSpectrumDevice *zx = new ZXSpectrumDevice;
+			gDevice = zx;
+			gDeviceId = 0;
+			zx->mOptCellSize = 0;
+			zx->mSpectrumAttributes[0] = (unsigned char)(3 | (4 << 3) | 64);
+			gBitmapOrig[0] = 0x0000C0;
+			gBitmapProc[0] = 0x00C000;
+			gBitmapSpec[0] = 0x000000;
+			char ibuf[512];
+			ibuf[0] = 0;
+			zx->cell_inspect(0, 0, 0, ibuf, sizeof(ibuf));
+			if (!strstr(ibuf, "attr 0x63") || !strstr(ibuf, "ink #") || !strstr(ibuf, "paper #"))
+			{
+				fprintf(stderr, "FAIL cell: unexpected inspect output: %s\n", ibuf);
+				return 1;
+			}
+			zx->mOptCellSize = 1;
+			if (zx->cell_height() != 4) { fprintf(stderr, "FAIL cell: cell_height != 4\n"); return 1; }
+			zx->cell_inspect(999, 0, 0, ibuf, sizeof(ibuf));
+			if (!strstr(ibuf, "Hover a cell")) { fprintf(stderr, "FAIL cell: invalid cell text\n"); return 1; }
+			fprintf(stderr, "PASS cell: inspector attributes and cell_height ok\n");
+			return 0;
+		}
+	}
+
+	// Hidden async preview self-test (CTest preview_selftest): a new source
+	// frame in the worker must invalidate per-thread modifier caches (ScalePos).
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--preview-selftest") == 0)
+		{
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			gDeviceId = 0;
+			ScalePosModifier *sp = new ScalePosModifier;
+			sp->mX = 0; sp->mY = 0; sp->mScale = 1.0f; sp->mHQ = false;
+			addModifier(sp);
+			int vw = 256, vh = 192;
+			if (gSourceImageData) { free(gSourceImageData); gSourceImageData = 0; }
+			gSourceImageData = (unsigned int *)malloc((size_t)vw * vh * 4);
+			if (!gSourceImageData)
+			{
+				fprintf(stderr, "FAIL preview: source alloc failed\n");
+				return 1;
+			}
+			gSourceImageX = vw;
+			gSourceImageY = vh;
+			for (int i = 0; i < vw * vh; i++) gSourceImageData[i] = 0xff0000ffu; // red
+			gSourceVersion++;
+			gImageEpoch = 0;
+			gBitmapSpec[0] = 0;
+			gDirty = 1;
+			gDirtyPic = 1;
+			preview_async_submit();
+			gDirty = 0;
+			gDirtyPic = 0;
+			unsigned int epoch = gImageEpoch;
+			for (int t = 0; t < 2000 && gImageEpoch == epoch; t++)
+			{
+				preview_async_poll();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			unsigned int col1 = gBitmapSpec[0];
+			ZXSpectrumDevice *zx = dynamic_cast<ZXSpectrumDevice*>(gDevice);
+			unsigned char attr1 = zx ? zx->mSpectrumAttributes[0] : 0;
+			unsigned char bitm1 = zx ? zx->mSpectrumBitmap[0] : 0;
+			if (gImageEpoch == epoch || col1 == 0)
+			{
+				fprintf(stderr, "FAIL preview: first async frame not applied (epoch=%u col=%08x)\n",
+					gImageEpoch, col1);
+				preview_async_stop();
+				return 1;
+			}
+			if (!zx || (attr1 == 0 && bitm1 == 0))
+			{
+				fprintf(stderr, "FAIL preview: device attribute/bitmap state not restored\n");
+				preview_async_stop();
+				return 1;
+			}
+			for (int i = 0; i < vw * vh; i++) gSourceImageData[i] = 0xff00ff00u; // green
+			gSourceVersion++;
+			epoch = gImageEpoch;
+			gDirty = 1;
+			gDirtyPic = 1;
+			preview_async_submit();
+			gDirty = 0;
+			gDirtyPic = 0;
+			for (int t = 0; t < 2000 && gImageEpoch == epoch; t++)
+			{
+				preview_async_poll();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			unsigned int col2 = gBitmapSpec[0];
+			if (gImageEpoch == epoch || col2 == col1)
+			{
+				fprintf(stderr, "FAIL preview: frame did not update (col1=%08x col2=%08x)\n", col1, col2);
+				preview_async_stop();
+				return 1;
+			}
+			if (zx->mSpectrumAttributes[0] == attr1 && zx->mSpectrumBitmap[0] == bitm1)
+			{
+				fprintf(stderr, "FAIL preview: device attribute/bitmap state did not update\n");
+				preview_async_stop();
+				return 1;
+			}
+			preview_async_stop();
+			free(gSourceImageData);
+			gSourceImageData = 0;
+			clear_modifiers();
+			fprintf(stderr, "PASS preview: async worker updates frames (ScalePos cache invalidated)\n");
+			return 0;
+		}
+	}
+
+	// Hidden preset list self-test (CTest preset_selftest); no window required.
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--preset-selftest") == 0)
+		{
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			gDeviceId = 0;
+			RGBModifier *rgb = new RGBModifier;
+			rgb->mR = 0.4f;
+			addModifier(rgb);
+			build_applystack();
+			if (!preset_save_named("_selftest_preset"))
+			{
+				fprintf(stderr, "FAIL preset: save failed\n");
+				return 1;
+			}
+			std::vector<std::string> names;
+			preset_list_names(names);
+			bool found = false;
+			for (size_t i = 0; i < names.size(); i++)
+				if (names[i] == "_selftest_preset") found = true;
+			if (!found)
+			{
+				fprintf(stderr, "FAIL preset: saved preset not listed\n");
+				return 1;
+			}
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			std::string dir;
+			preset_dir_path(dir);
+			std::string p = platform::path_join(dir, "_selftest_preset.json");
+			if (!loadpreset_file(p.c_str()))
+			{
+				fprintf(stderr, "FAIL preset: load failed\n");
+				platform::remove_file(p);
+				return 1;
+			}
+			RGBModifier *r = dynamic_cast<RGBModifier*>(gModifierRoot);
+			if (!r || fabs(r->mR - 0.4f) > 1e-4f)
+			{
+				fprintf(stderr, "FAIL preset: restored mR mismatch\n");
+				platform::remove_file(p);
+				return 1;
+			}
+			platform::remove_file(p);
+			fprintf(stderr, "PASS preset: save/list/load ok\n");
+			return 0;
+		}
+	}
+
+	// Hidden Undo/Redo self-test (CTest history_selftest); no window required.
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--history-selftest") == 0)
+		{
+			clear_modifiers();
+			delete gDevice;
+			gDevice = new ZXSpectrumDevice;
+			gDeviceId = 0;
+			history_reset();
+			auto fail = [](const char *msg, int a, int b) -> int
+			{
+				fprintf(stderr, "FAIL history: %s (got %d, expected %d)\n", msg, a, b);
+				return 1;
+			};
+			RGBModifier *rgb = new RGBModifier;
+			rgb->mR = 0.25f;
+			addModifier(rgb);
+			gDirty = 1;
+			history_note_change();
+			history_commit_pending();
+			if (s_undoStack.size() != 1) return fail("undo count after add", (int)s_undoStack.size(), 1);
+			rgb->mR = 0.75f;
+			gDirty = 1;
+			history_note_change();
+			history_commit_pending();
+			if (s_undoStack.size() != 2) return fail("undo count after edit", (int)s_undoStack.size(), 2);
+			// undo edit: back to 0.25
+			history_undo();
+			RGBModifier *r1 = dynamic_cast<RGBModifier*>(gModifierRoot);
+			if (!r1) return fail("stack after undo", 0, 1);
+			if (fabs(r1->mR - 0.25f) > 1e-4f) return fail("mR after undo1", (int)(r1->mR * 1000), 250);
+			if (s_redoStack.size() != 1) return fail("redo count after undo1", (int)s_redoStack.size(), 1);
+			// undo add: empty stack
+			history_undo();
+			if (gModifierRoot != 0) return fail("stack after undo2", 1, 0);
+			// redo add then redo edit: 0.75
+			history_redo();
+			history_redo();
+			RGBModifier *r2 = dynamic_cast<RGBModifier*>(gModifierRoot);
+			if (!r2) return fail("stack after redo", 0, 1);
+			if (fabs(r2->mR - 0.75f) > 1e-4f) return fail("mR after redo2", (int)(r2->mR * 1000), 750);
+			// debounced burst of edits -> single undo step
+			size_t before = s_undoStack.size();
+			r2->mR = 0.10f; history_note_change();
+			r2->mR = 0.20f; history_note_change();
+			r2->mR = 0.30f; history_note_change();
+			history_commit_pending();
+			if (s_undoStack.size() != before + 1) return fail("debounced burst undo count", (int)s_undoStack.size(), (int)before + 1);
+			history_undo();
+			RGBModifier *r3 = dynamic_cast<RGBModifier*>(gModifierRoot);
+			if (!r3 || fabs(r3->mR - 0.75f) > 1e-4f) return fail("mR after burst undo", r3 ? (int)(r3->mR * 1000) : -1, 750);
+			fprintf(stderr, "PASS history: undo/redo and debounced burst ok\n");
+			return 0;
+		}
+	}
+
+	// Hidden GUI smoke mode (--ui-smoke [--ui-smoke-frames N]): open the window,
+	// move a synthetic cursor across the viewport, run N frames and fail on
+	// ImGui ID conflicts. Used by CTest (skipped on headless systems).
+	bool uiSmoke = false;
+	int uiSmokeFrames = 40;
+	for (int ai = 1; ai < aParamc; ai++)
+	{
+		if (aParams[ai] && strcmp(aParams[ai], "--ui-smoke") == 0)
+			uiSmoke = true;
+		else if (aParams[ai] && strcmp(aParams[ai], "--ui-smoke-frames") == 0 && ai + 1 < aParamc)
+			uiSmokeFrames = atoi(aParams[++ai]);
+	}
+	int uiSmokeIdConflicts = 0;
+	int uiSmokeFrame = 0;
 
 	SDL_Window *window = 0;
 	SDL_GLContext glcontext = 0;
-	ImVec4 clear_color(0, 0, 0, 0);
+	ImVec4 clear_color(114, 144, 154, 255);
 
-	if (!pipe_mode)
+	// Setup SDL (GUI mode only)
+	if (SDL_Init(SDL_INIT_EVERYTHING) != 0)
 	{
-		clear_color = ImColor(114, 144, 154);
-
-		// Setup SDL
-		if (SDL_Init(SDL_INIT_EVERYTHING) != 0)
-		{
-			printf("Error: %s\n", SDL_GetError());
-			return -1;
-		}
+		printf("Error: %s\n", SDL_GetError());
+		return -1;
+	}
 
 		// Setup window
 		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
@@ -1343,8 +2690,17 @@ int main(int aParamc, char**aParams)
 		glcontext = SDL_GL_CreateContext(window);
 		SDL_VERSION(&wminfo.version);
 		SDL_GetWindowWMInfo(window, &wminfo);
-		// Setup ImGui binding
-		ImGui_ImplSdl_Init(window);
+		// Setup ImGui binding (SDL2 + OpenGL2 fixed pipeline, docking branch)
+		IMGUI_CHECKVERSION();
+		ImGui::CreateContext();
+		ImGuiIO& io = ImGui::GetIO();
+		static std::string s_iniPath = platform::path_join(
+			gUserConfigDir[0] ? gUserConfigDir : gStartupCwd, "imgui.ini");
+		io.IniFilename = s_iniPath.c_str();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		apply_ui_style();
+		ImGui_ImplSDL2_InitForOpenGL(window, glcontext);
+		ImGui_ImplOpenGL2_Init();
 
 	glGenTextures(1, &gTextureOrig);
 	glBindTexture(GL_TEXTURE_2D, gTextureOrig);
@@ -1393,94 +2749,20 @@ int main(int aParamc, char**aParams)
 	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	}
+	gGlTextureReady = true;
 
 	bool done = false;
-
-	int commandline_export = 0;
-	int commandline_export_fn = 0;
-	if (aParamc > 1)
-	{
-		for (int i = 1; i < aParamc; i++)
-		{
-			if (aParams[i][0] == '-')
-			{
-				// --width and --height for --pipe mode
-				if (aParams[i][1] == '-' && aParams[i][2] != 0)
-				{
-					if (strcmp(aParams[i] + 2, "width") == 0 && i + 1 < aParamc)
-						gPipeWidth = atoi(aParams[++i]);
-					else if (strcmp(aParams[i] + 2, "height") == 0 && i + 1 < aParamc)
-						gPipeHeight = atoi(aParams[++i]);
-					else if (strcmp(aParams[i] + 2, "keys") == 0 && i + 1 < aParamc)
-						strcpy(gPipeKeysPath, aParams[++i]);
-					else if (strcmp(aParams[i] + 2, "dump-scr") == 0 && i + 1 < aParamc)
-					{
-						strcpy(gPipeDumpScrDir, aParams[++i]);
-						pipe_ensure_dir(gPipeDumpScrDir);
-					}
-					else if (strcmp(aParams[i] + 2, "dump-png") == 0 && i + 1 < aParamc)
-					{
-						strcpy(gPipeDumpPngDir, aParams[++i]);
-						pipe_ensure_dir(gPipeDumpPngDir);
-					}
-					else if (strcmp(aParams[i] + 2, "interpolate") == 0)
-						gOptInterpolateKeys = 1;
-					continue;
-				}
-				switch (aParams[i][1])
-				{
-				case 'p': commandline_export = 1; break;
-				case 'h': commandline_export = 2; break;
-				case 'i': commandline_export = 3; break;
-				case 's': commandline_export = 4; break;
-				}
-				commandline_export_fn = i + 1;
-				i++;
-			}
-			else
-			{
-				fprintf(stderr, "DIAG: main() loading arg '%s'\n", aParams[i]);
-				loadimg(aParams[i]);
-				loadworkspace(aParams[i]);
-			}
-		}
-	}
-
-	// --pipe mode: workspace loaded above, now enter pipe loop
-	if (pipe_mode)
-	{
-		fprintf(stderr, "DIAG: main() --pipe mode, device=%s res=%dx%d gPipeWidth=%d gPipeHeight=%d\n",
-			gDevice ? gDevice->getname() : "NULL",
-			gDevice ? gDevice->mXRes : 0,
-			gDevice ? gDevice->mYRes : 0,
-			gPipeWidth, gPipeHeight);
-		pipe_loop();
-		return 0;
-	}
-
-	if (aParamc < commandline_export_fn)
-		return 0;
-
-	if (commandline_export)
-	{
-		process_image();
-		gDevice->filter();
-		switch (commandline_export)
-		{
-		case 1: savepng(aParams[commandline_export_fn]); break;
-		case 2: saveh(aParams[commandline_export_fn]); break;
-		case 3: saveinc(aParams[commandline_export_fn]); break;
-		case 4: savescr(aParams[commandline_export_fn]); break;
-		}
-		done = true;
-	}
-
 	if (!gSourceImageName)
 		generateimg();
-
-	if (!done)
-		SDL_ShowWindow(window);
+	if (uiSmoke)
+	{
+		// Exercise every docked window during the smoke run.
+		gWindowAttribBitmap = gWindowHistograms = gWindowModifierPalette = gWindowOptions = true;
+		gWindowZoomedOutput = gWindowZoomedModified = gWindowZoomedInput = true;
+		gWindowCellInspector = gWindowKeyframes = gWindowPalette = true;
+		gWindowAbout = gWindowHelp = true;
+	}
+	SDL_ShowWindow(window);
 
     // Main loop
     while (!done)
@@ -1490,18 +2772,90 @@ int main(int aParamc, char**aParams)
 		SDL_Event event;
         while (SDL_PollEvent(&event))
         {
-            ImGui_ImplSdl_ProcessEvent(&event);
+            ImGui_ImplSDL2_ProcessEvent(&event);
             if (event.type == SDL_QUIT)
             {
                 cancel_video_export();
-                done = true;
+                if (s_workspaceDirty)
+                    s_quitRequested = true;
+                else
+                    done = true;
             }
             if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)
                 gVideoPlaying = false;
         }
 
-        ImGui_ImplSdl_NewFrame(window);
-		//ImGui::ShowTestWindow();
+        ImGui_ImplOpenGL2_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
+        if (uiSmoke)
+        {
+            ImGuiIO& sio = ImGui::GetIO();
+            const int cols = 16, rows = 10;
+            int cell = uiSmokeFrame;
+            float fx = sio.DisplaySize.x * ((float)(cell % cols) + 0.5f) / (float)cols;
+            float fy = sio.DisplaySize.y * ((float)((cell / cols) % rows) + 0.5f) / (float)rows;
+            sio.AddMousePosEvent(fx, fy);
+        }
+        ImGui::NewFrame();
+
+        // Docking host covering the main viewport. Build a sensible default
+        // layout on first run (no saved dockspace node yet) or on request.
+        static ImGuiID s_dockSpaceId = 0;
+        static bool s_dockLayoutPending = false;
+        if (s_dockSpaceId == 0)
+        {
+            s_dockSpaceId = ImHashStr("img2spec_dockspace");
+            if (ImGui::DockBuilderGetNode(s_dockSpaceId) == NULL)
+                s_dockLayoutPending = true;
+        }
+        if (s_dockLayoutPending)
+        {
+            s_dockLayoutPending = false;
+            build_default_dock_layout(s_dockSpaceId);
+        }
+        ImGui::DockSpaceOverViewport(s_dockSpaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
+
+		// Undo/Redo keyboard shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z).
+		static bool s_histSkipNextNote = false;
+		bool histReqUndo = false, histReqRedo = false;
+		bool kfReqUndo = false, kfReqRedo = false;
+		bool keyframeMode = (gVideoMode && gKeyframesLoaded);
+		bool historyAvailable = !keyframeMode;
+		{
+			ImGuiIO& io = ImGui::GetIO();
+			if (!io.WantTextInput && io.KeyCtrl && (historyAvailable || keyframeMode))
+			{
+				if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+				{
+					if (io.KeyShift) { if (keyframeMode) kfReqRedo = true; else histReqRedo = true; }
+					else { if (keyframeMode) kfReqUndo = true; else histReqUndo = true; }
+				}
+				if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+				{
+					if (keyframeMode) kfReqRedo = true; else histReqRedo = true;
+				}
+			}
+			if (!io.WantTextInput && io.KeyCtrl)
+			{
+				if (ImGui::IsKeyPressed(ImGuiKey_S, false)) saveworkspace();
+				if (ImGui::IsKeyPressed(ImGuiKey_O, false)) loadworkspace();
+				if (ImGui::IsKeyPressed(ImGuiKey_E, false) && gVideoMode)
+				{
+					export_set_default_filename();
+					export_clamp_range();
+					gWindowExport = true;
+				}
+			}
+			if (gVideoMode && !io.WantTextInput && !io.KeyCtrl)
+			{
+				if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
+					gVideoPlaying = !gVideoPlaying;
+				if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))
+					gVideoPendingFrame = std::max(0, gVideoCurrentFrame - 1);
+				if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false))
+					gVideoPendingFrame = std::min(gVideoTotalFrames - 1, gVideoCurrentFrame + 1);
+			}
+		}
 
 		if (ImGui::BeginMainMenuBar())
 		{
@@ -1519,8 +2873,46 @@ int main(int aParamc, char**aParams)
 				if (ImGui::MenuItem("Topmost window", 0, (bool*)&gOptTopmost)) { gDirty = 1; };
 				ImGui::Separator();
 				if (ImGui::MenuItem("Load workspace")) { loadworkspace(); }
+				if (!core::recent::list().empty() && ImGui::BeginMenu("Recent"))
+				{
+					for (size_t ri = 0; ri < core::recent::list().size(); ri++)
+					{
+						if (ImGui::MenuItem(core::recent::list()[ri].c_str()))
+						{
+							std::string rp = core::recent::list()[ri];
+							std::string ext = platform::path_extension_lower(rp);
+							if (ext == ".isw")
+								loadworkspace((char *)rp.c_str());
+							else if (ext == ".mp4" || ext == ".avi" || ext == ".mkv" ||
+								ext == ".mov" || ext == ".webm" || ext == ".flv")
+								load_video(rp.c_str());
+							else if (!loadimg((char *)rp.c_str()))
+								loadworkspace((char *)rp.c_str());
+						}
+					}
+					ImGui::Separator();
+					if (ImGui::MenuItem("Clear recent")) { core::recent::clear(); }
+					ImGui::EndMenu();
+				}
+				if (ImGui::MenuItem("Recover autosave"))
+				{
+					char ap[MAX_PATH];
+					autosave_path(ap, sizeof(ap));
+					FILE *af = fopen(ap, "rb");
+					if (!af && gVideoMode && gVideoFilename[0])
+					{
+						// Fall back to the global autosave if the video has none.
+						_snprintf(ap, sizeof(ap), "%s" PATH_SEP "img2spec_autosave.isw",
+							gUserConfigDir[0] ? gUserConfigDir : gStartupCwd);
+						af = fopen(ap, "rb");
+					}
+					if (af) { fclose(af); loadworkspace(ap); }
+				}
 				ImGui::Separator();
 				if (ImGui::MenuItem("Save workspace")) { saveworkspace(); }
+				ImGui::Separator();
+				if (ImGui::MenuItem("Load preset...")) { loadpreset(); }
+				if (ImGui::MenuItem("Save preset...")) { savepreset(); }
 				ImGui::Separator();
 				if (ImGui::MenuItem("Export .png")) { savepng(); }
 				if (ImGui::MenuItem("Export .scr (binary)")) { savescr(); }
@@ -1535,12 +2927,36 @@ int main(int aParamc, char**aParams)
 				}
 				ImGui::EndMenu();
 			}
+			if (ImGui::BeginMenu("Edit"))
+			{
+				int undoCount = (int)s_undoStack.size() + (s_histPending ? 1 : 0);
+				if (keyframeMode)
+				{
+					if (ImGui::MenuItem("Undo keyframe", "Ctrl+Z", false, keyframe_can_undo())) kfReqUndo = true;
+					if (ImGui::MenuItem("Redo keyframe", "Ctrl+Y", false, keyframe_can_redo())) kfReqRedo = true;
+				}
+				else
+				{
+					if (ImGui::MenuItem("Undo", "Ctrl+Z", false, undoCount > 0)) histReqUndo = true;
+					if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !s_redoStack.empty())) histReqRedo = true;
+				}
+				ImGui::Separator();
+				if (keyframeMode)
+				{
+					// In keyframe mode Ctrl+Z/Y work on the keyframe table
+					// (modifier stack undo is disabled, edits auto-capture).
+				}
+				else
+					ImGui::Text("History: %d undo, %d redo", undoCount, (int)s_redoStack.size());
+				ImGui::EndMenu();
+			}
 			if (ImGui::BeginMenu("Window"))
 			{
-				if (ImGui::MenuItem("Open all windows")) { gWindowAttribBitmap = true; gWindowHistograms = true; gWindowModifierPalette = true; gWindowZoomedOutput = true; gWindowZoomedModified = true; gWindowZoomedInput = true; gWindowOptions = true; }
+				if (ImGui::MenuItem("Open all windows")) { gWindowAttribBitmap = true; gWindowHistograms = true; gWindowModifierPalette = true; gWindowZoomedOutput = true; gWindowZoomedModified = true; gWindowZoomedInput = true; gWindowOptions = true; gWindowPalette = true; }
 				ImGui::Separator();
 				if (ImGui::MenuItem("Attribute/bitmap", 0, &gWindowAttribBitmap)) {}
 				if (ImGui::MenuItem("Histogram", 0, &gWindowHistograms)) {}
+				if (ImGui::MenuItem("Cell inspector", 0, &gWindowCellInspector)) {}
 				if (ImGui::MenuItem("Modifier palette", 0, &gWindowModifierPalette)) {}
 				ImGui::Separator();
 				if (ImGui::MenuItem("Zoomed output", 0, &gWindowZoomedOutput)) {}
@@ -1548,6 +2964,10 @@ int main(int aParamc, char**aParams)
 				if (ImGui::MenuItem("Zoomed input", 0, &gWindowZoomedInput)) {}
 				ImGui::Separator();
 				if (ImGui::MenuItem("Options", 0, &gWindowOptions)) {}
+				if (ImGui::MenuItem("Keyframes", 0, &gWindowKeyframes)) {}
+				if (ImGui::MenuItem("Palette editor", 0, &gWindowPalette)) {}
+				ImGui::Separator();
+				if (ImGui::MenuItem("Reset layout")) { s_dockLayoutPending = true; }
 				ImGui::EndMenu();
 			}
 			if (ImGui::BeginMenu("Modifier"))
@@ -1603,12 +3023,36 @@ int main(int aParamc, char**aParams)
 					ImGui::EndMenu();
 				}
 			}
+			// Transient status message on the right side of the menu bar.
+			if (gUiStatus[0] && (Sint32)(gUiStatusUntil - SDL_GetTicks()) > 0)
+			{
+				float tw = ImGui::CalcTextSize(gUiStatus).x;
+				float avail = ImGui::GetWindowWidth() - ImGui::GetCursorPosX() - tw - 16.0f;
+				if (avail > 0.0f)
+				{
+					ImGui::SameLine();
+					ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail);
+					ImVec4 col = (gUiStatusKind == 2) ? ImVec4(1.0f, 0.5f, 0.5f, 1.0f)
+						: (gUiStatusKind == 3) ? ImVec4(0.6f, 1.0f, 0.65f, 1.0f)
+						: ImVec4(0.85f, 0.85f, 0.85f, 1.0f);
+					ImGui::TextColored(col, "%s", gUiStatus);
+				}
+			}
 			ImGui::EndMainMenuBar();
 		}
 
+		if (histReqUndo)
+			history_undo();
+		else if (histReqRedo)
+			history_redo();
+		else if (kfReqUndo)
+			keyframe_undo();
+		else if (kfReqRedo)
+			keyframe_redo();
+
 		if (gWindowModifierPalette)
 		{
-			if (ImGui::Begin("Add Modifiers", &gWindowModifierPalette, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Add Modifiers", &gWindowModifierPalette))
 			{
 				if (ImGui::Button("Scale/Position", ImVec2(-1, 0))) { addModifier(new ScalePosModifier); }
 				ImGui::Separator();
@@ -1626,8 +3070,7 @@ int main(int aParamc, char**aParams)
 				ImGui::Separator();
 				if (ImGui::Button("Noise", ImVec2(-1, 0))) { addModifier(new NoiseModifier); }
 				if (ImGui::Button("Ordered Dither", ImVec2(-1, 0))) { addModifier(new OrderedDitherModifier); }
-			// widest button defines the window width, so we can't set it to "auto size"
-			if (ImGui::Button("Error Diffusion Dither" /*, ImVec2(-1, 0)*/)) { addModifier(new ErrorDiffusionDitherModifier); }
+			if (ImGui::Button("Error Diffusion Dither", ImVec2(-1, 0))) { addModifier(new ErrorDiffusionDitherModifier); }
 			if (ImGui::Button("Mono Dither", ImVec2(-1, 0))) { addModifier(new MonoDitherModifier); }
 			}
 			ImGui::End();
@@ -1637,7 +3080,7 @@ int main(int aParamc, char**aParams)
 		if (gWindowAbout)
 		{
 			ImGui::SetNextWindowSize(ImVec2(420, 420));
-			if (ImGui::Begin("About Image Spectrumizer " VERSION, &gWindowAbout, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("About Image Spectrumizer " VERSION, &gWindowAbout))
 			{
 				ImGui::TextWrapped(
 					"Image Spectrumizer " VERSION "\n"
@@ -1693,7 +3136,7 @@ int main(int aParamc, char**aParams)
 		if (gWindowHelp)
 		{
 			ImGui::SetNextWindowSize(ImVec2(520, 400));
-			if (ImGui::Begin("Halp!", &gWindowHelp, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Halp!", &gWindowHelp))
 			{
 				ImGui::TextWrapped(
 					"Tips:\n"
@@ -1780,7 +3223,7 @@ int main(int aParamc, char**aParams)
 
 		if (gWindowOptions)
 		{
-			if (ImGui::Begin("Options", &gWindowOptions, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Options", &gWindowOptions))
 			{
 				int gDirtyPreOpt = gDirty;
 				gDevice->options();
@@ -1795,13 +3238,25 @@ int main(int aParamc, char**aParams)
 				ImGui::Separator();
 				ImGui::Combo("Track changes to source image", &gOptTrackFile, "Do not track\0Reload when changed\0");
 				if (ImGui::Combo("Keep window topmost", &gOptTopmost, "Normal window\0Topmost window\0")) gDirty = 1;
+				{ bool t = (gOptAutosave != 0); if (ImGui::Checkbox("Autosave every 60 s", &t)) gOptAutosave = t ? 1 : 0; }
+				{ bool t = (gOptAsyncPreview != 0); if (ImGui::Checkbox("Async GUI preview", &t)) gOptAsyncPreview = t ? 1 : 0; }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Process preview frames in a worker thread (drop-frame);\nfalls back to sync when unavailable");
+				{ bool t = gOptVideoMute; if (ImGui::Checkbox("Mute video audio", &t)) gOptVideoMute = t; }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mute audio during video preview playback (export audio is unaffected)");
+				if (ImGui::Combo("UI theme", &gOptTheme, "Classic\0Dark\0Light\0"))
+					apply_ui_style();
+				if (ImGui::SliderFloat("UI scale", &gOptUiScale, 0.75f, 2.0f, "%.2fx"))
+					apply_ui_style();
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Scales fonts and UI spacing (HiDPI); 1.00x = default");
+				if (ImGui::SliderInt("Video scrub frame skip", &gOptScrubSkip, 1, 8)) { if (gOptScrubSkip < 1) gOptScrubSkip = 1; }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Refresh preview every N-th frame while dragging the timeline\n(1 = every frame, 3-4 = smoother on heavy modifier stacks)");
 			}
 			ImGui::End();
 		}
 
 		if (gWindowAttribBitmap)
 		{
-			if (ImGui::Begin("Attrib/bitmap", &gWindowAttribBitmap, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Attrib/bitmap", &gWindowAttribBitmap))
 			{
 				gDevice->attr_bitm();
 			}
@@ -1810,7 +3265,7 @@ int main(int aParamc, char**aParams)
 
 		if (gWindowZoomedOutput)
 		{
-			if (ImGui::Begin("Zoomed output", &gWindowZoomedOutput, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Zoomed output", &gWindowZoomedOutput))
 			{
 				gDevice->zoomed(0);
 			}
@@ -1819,7 +3274,7 @@ int main(int aParamc, char**aParams)
 
 		if (gWindowZoomedModified)
 		{
-			if (ImGui::Begin("Zoomed modified", &gWindowZoomedModified, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Zoomed modified", &gWindowZoomedModified))
 			{
 				gDevice->zoomed(1);
 			}
@@ -1828,16 +3283,76 @@ int main(int aParamc, char**aParams)
 
 		if (gWindowZoomedInput)
 		{
-			if (ImGui::Begin("Zoomed input", &gWindowZoomedInput, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Zoomed input", &gWindowZoomedInput))
 			{
 				gDevice->zoomed(2);
 			}
 			ImGui::End();
 		}
 
+		if (gWindowPalette)
+		{
+			if (ImGui::Begin("Palette editor", &gWindowPalette))
+			{
+				int *arr = 0; int offset = 0, count = 0;
+				palette_get_info(&arr, &offset, &count);
+				ImGui::Text("%s palette (%d colors)", gDevice ? gDevice->getname() : "?", count);
+				if (ImGui::Button("Export JSON...")) palette_export_json();
+				ImGui::SameLine();
+				if (ImGui::Button("Import JSON...")) palette_import_json();
+				ImGui::SameLine();
+				if (ImGui::Button("Reset defaults")) palette_reset_defaults();
+				ImGui::Separator();
+				if (ImGui::BeginChild("##palgrid", ImVec2(0, 0)))
+				{
+					for (int i = 0; i < count; i++)
+					{
+						ImGui::PushID(i);
+						int w = arr[offset + i];
+						float col[3] = {
+							(float)(w & 0xff) / 255.0f,
+							(float)((w >> 8) & 0xff) / 255.0f,
+							(float)((w >> 16) & 0xff) / 255.0f
+						};
+						if (ImGui::ColorEdit3("##pc", col, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel))
+						{
+							int r = (int)(col[0] * 255.0f + 0.5f);
+							int g = (int)(col[1] * 255.0f + 0.5f);
+							int b = (int)(col[2] * 255.0f + 0.5f);
+							if (r < 0) r = 0; if (r > 255) r = 255;
+							if (g < 0) g = 0; if (g > 255) g = 255;
+							if (b < 0) b = 0; if (b > 255) b = 255;
+							arr[offset + i] = (unsigned int)r | ((unsigned int)g << 8) | ((unsigned int)b << 16);
+							palette_changed();
+						}
+						if (ImGui::IsItemHovered())
+							ImGui::SetTooltip("#%d  #%06X", i,
+								(w & 0xff) << 16 | (w & 0xff00) | ((w >> 16) & 0xff));
+						ImGui::PopID();
+						if ((i % 8) != 7) ImGui::SameLine();
+					}
+				}
+				ImGui::EndChild();
+			}
+			ImGui::End();
+		}
+
+		if (gWindowCellInspector)
+		{
+			if (ImGui::Begin("Cell inspector", &gWindowCellInspector))
+			{
+				char ibuf[512];
+				ibuf[0] = 0;
+				if (gDevice)
+					gDevice->cell_inspect(gHoverCellX, gHoverCellY, gHoverView, ibuf, sizeof(ibuf));
+				ImGui::TextUnformatted(ibuf);
+			}
+			ImGui::End();
+		}
+
 		if (gWindowHistograms)
 		{
-			if (ImGui::Begin("Histograms", &gWindowHistograms, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Histograms", &gWindowHistograms))
 			{
 				// Compute once per processed image; reuse while bitmaps are unchanged (2.5)
 				if (!gHistCacheValid)
@@ -1863,12 +3378,147 @@ int main(int aParamc, char**aParams)
 			ImGui::End();
 		}
 
+		if (gWindowKeyframes)
+		{
+			if (ImGui::Begin("Keyframes", &gWindowKeyframes))
+			{
+				if (!gVideoMode)
+					ImGui::TextDisabled("Load a video to edit keyframes");
+				else
+				{
+					ImGui::Text("%d key%s, current frame %d", gKeyframeCount, gKeyframeCount == 1 ? "" : "s", gVideoCurrentFrame);
+					bool liveDiffers = keyframe_live_differs_from_key(gVideoCurrentFrame);
+					if (liveDiffers)
+						ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Live state differs from the keyframe at this frame");
+					if (ImGui::Button("Add / Update"))
+					{
+						gKeyframeSuspendCapture = true;
+						keyframe_upsert(gVideoCurrentFrame);
+						gKeyframeSuspendCapture = false;
+					}
+					ImGui::SameLine();
+					if (ImGui::Button("Delete"))
+						keyframe_delete(gVideoCurrentFrame);
+					ImGui::SameLine();
+					if (ImGui::Button("Copy"))
+					{
+						for (int i = 0; i < gKeyframeCount; i++)
+							if (gKeyframes[i].frame == gVideoCurrentFrame && gKeyframes[i].snapshot)
+							{
+								if (gKeyframeClipboard) json_value_free(gKeyframeClipboard);
+								gKeyframeClipboard = json_value_deep_copy(gKeyframes[i].snapshot);
+								break;
+							}
+					}
+					ImGui::SameLine();
+					if (ImGui::Button("Paste") && gKeyframeClipboard)
+					{
+						keyframe_set_snapshot(gVideoCurrentFrame, json_value_deep_copy(gKeyframeClipboard));
+						gKeyframeSuspendCapture = true;
+						keyframe_apply(gVideoCurrentFrame);
+						gKeyframeSuspendCapture = false;
+					}
+					if (ImGui::Checkbox("Interpolate", &gOptInterpolateKeys))
+					{
+						gLastAppliedKeyframeIdx = -1;
+						gLastInterpFrame = -1;
+					}
+					if (ImGui::Combo("Easing", &gOptKeyEase, "Linear\0Ease in-out\0"))
+					{
+						gLastAppliedKeyframeIdx = -1;
+						gLastInterpFrame = -1;
+					}
+					if (ImGui::Button("Undo key") && keyframe_can_undo()) keyframe_undo();
+					ImGui::SameLine();
+					if (ImGui::Button("Redo key") && keyframe_can_redo()) keyframe_redo();
+					ImGui::Separator();
+					if (ImGui::BeginChild("##keylist", ImVec2(0, 0)))
+					{
+						for (int i = 0; i < gKeyframeCount; i++)
+						{
+							char lbl[96];
+							int modCount = 0;
+							JSON_Object *kroot = gKeyframes[i].snapshot ? json_value_get_object(gKeyframes[i].snapshot) : NULL;
+							if (kroot)
+							{
+								char kpath[64];
+								while (modCount < 32)
+								{
+									snprintf(kpath, sizeof(kpath), "Stack.Item[%d]", modCount);
+									if (!json_object_dotget_object(kroot, kpath)) break;
+									modCount++;
+								}
+							}
+							snprintf(lbl, sizeof(lbl), "#%d  frame %d  mods=%d%s%s##kf%d", i, gKeyframes[i].frame, modCount,
+								(gKeyframes[i].frame == gVideoCurrentFrame) ? "  (current)" : "",
+								(gKeyframes[i].frame == gVideoCurrentFrame && liveDiffers) ? " *" : "", i);
+							if (gKeyThumbLoader.running() && gKeyThumbW > 0 && gKeyThumbH > 0)
+							{
+								KeyThumbEntry *thumb = keyframe_thumb_for(gKeyframes[i].frame, true);
+								if (thumb && thumb->state == 2 && thumb->tex)
+								{
+									ImGui::Image((ImTextureID)thumb->tex, ImVec2((float)gKeyThumbW, (float)gKeyThumbH));
+									if (ImGui::IsItemHovered())
+										ImGui::SetTooltip("Source frame %d", gKeyframes[i].frame);
+								}
+								else
+								{
+									ImGui::Dummy(ImVec2((float)gKeyThumbW, (float)gKeyThumbH));
+								}
+								ImGui::SameLine();
+							}
+							if (ImGui::Selectable(lbl, gKeyframes[i].frame == gVideoCurrentFrame, 0, ImVec2(0, 0)))
+								gVideoPendingFrame = gKeyframes[i].frame;
+						}
+					}
+					ImGui::EndChild();
+				}
+			}
+			ImGui::End();
+		}
+
 		if (gWindowExport && gVideoMode)
 		{
-			if (ImGui::Begin("Export video", &gWindowExport,
-				ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
+			if (ImGui::Begin("Export video", &gWindowExport))
 			{
+				// One-time ffmpeg/ffprobe availability check with manual recheck.
+				static int s_exportToolsState = -1; // -1 unknown, 0 ok, 1 missing
+				if (s_exportToolsState == -1)
+				{
+					platform::ProcessResult a = platform::run_capture({ "ffmpeg", "-version" });
+					platform::ProcessResult b = platform::run_capture({ "ffprobe", "-version" });
+					s_exportToolsState = (a.started && a.exit_code == 0 && b.started && b.exit_code == 0) ? 0 : 1;
+				}
+				if (s_exportToolsState == 0)
+					ImGui::TextColored(ImVec4(0.45f, 0.9f, 0.55f, 1.0f), "ffmpeg / ffprobe: OK");
+				else
+				{
+					ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "ffmpeg / ffprobe not found in PATH");
+					ImGui::SameLine();
+					if (ImGui::Button("Recheck")) s_exportToolsState = -1;
+				}
 				ImGuiInputTextFlags flags = gVideoExportActive ? ImGuiInputTextFlags_ReadOnly : 0;
+				{
+					static int s_exportPreset = 0;
+					if (gVideoExportActive) ImGui::BeginDisabled();
+					if (ImGui::Combo("Preset", &s_exportPreset,
+						"Custom\0MP4 x1 CRF20\0MP4 x4 CRF17\0MKV x2 CRF18\0GIF x2\0"))
+					{
+						switch (s_exportPreset)
+						{
+						case 1: gOptExportFormat = 0; gOptExportEncoder = 2; gOptExportQuality = 20; gOptExportScale = 1; break;
+						case 2: gOptExportFormat = 0; gOptExportEncoder = 2; gOptExportQuality = 17; gOptExportScale = 4; break;
+						case 3: gOptExportFormat = 1; gOptExportEncoder = 2; gOptExportQuality = 18; gOptExportScale = 2; break;
+						case 4: gOptExportFormat = 2; gOptExportScale = 2; break;
+						default: break;
+						}
+						char *dot = strrchr(gOptExportFilename, '.');
+						if (dot) *dot = 0;
+						strcat(gOptExportFilename, ".");
+						strcat(gOptExportFilename, export_format_ext());
+					}
+					if (gVideoExportActive) ImGui::EndDisabled();
+				}
 				ImGui::InputText("Output file", gOptExportFilename, 1024, flags);
 				int maxFrame = (gVideoTotalFrames > 1) ? (gVideoTotalFrames - 1) : 0;
 				if (!gVideoExportActive && ImGui::Combo("Format", &gOptExportFormat,
@@ -1880,17 +3530,23 @@ int main(int aParamc, char**aParams)
 					strcat(gOptExportFilename, ".");
 					strcat(gOptExportFilename, export_format_ext());
 				}
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("mp4/mkv: video + audio (AAC)\ngif: palettegen+paletteuse, no audio");
 				bool isGif = (gOptExportFormat == 2);
 				if (!isGif)
 				{
 					ImGui::Combo("Encoder", &gOptExportEncoder,
 						"NVIDIA NVENC\0AMD AMF\0CPU x264\0");
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("NVENC/AMF require a matching GPU and ffmpeg encoder;\nCPU x264 works everywhere");
 					ImGui::SliderInt("Quality (CRF/QP)", &gOptExportQuality, 0, 51);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lower = better quality and larger file (CRF/QP 0..51)");
 				}
 				ImGui::SliderInt("Scale", &gOptExportScale, 1, 32);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Output size multiplier: device resolution * scale (x1 = native)");
 				ImGui::InputText("Extra ffmpeg params", gOptExportExtraParams, 1024);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Appended to the encoder ffmpeg command line");
 				ImGui::Combo("ffmpeg loglevel", &gOptExportLoglevel,
 					"info\0error\0warning\0verbose\0debug\0");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Verbosity of ffmpeg encode logs written to temp files");
 				ImGui::Separator();
 				ImGui::Text("Export range:");
 				if (!gVideoExportActive)
@@ -1951,6 +3607,22 @@ int main(int aParamc, char**aParams)
 						(int)inSec / 60, (int)inSec % 60, gVideoExportIn,
 						(int)outSec / 60, (int)outSec % 60, gVideoExportOut,
 						outSec - inSec);
+					int frames = (gVideoExportOut >= gVideoExportIn) ? (gVideoExportOut - gVideoExportIn + 1) : 0;
+					int outW = gDevice->mXRes * gOptExportScale;
+					int outH = gDevice->mYRes * gOptExportScale;
+					if (gLastProcessMs > 0.0f && frames > 0)
+						ImGui::Text("Output: %dx%d, %d frames; processing ~ %.1f s (last frame %.1f ms)", outW, outH,
+							frames, frames * gLastProcessMs / 1000.0f, gLastProcessMs);
+					else
+						ImGui::Text("Output: %dx%d, %d frames", outW, outH, frames);
+					if (frames > 0 && gVideoFps > 0.0 && !isGif)
+					{
+						double dur = (double)frames / gVideoFps;
+						double bpp = 0.30 * pow(0.88, (double)gOptExportQuality - 20.0);
+						if (bpp < 0.01) bpp = 0.01;
+						double mb = (double)outW * outH * gVideoFps * bpp * dur / 8.0 / (1024.0 * 1024.0);
+						ImGui::TextDisabled("Rough size: ~ %.1f MB (CRF/QP heuristic, no audio)", mb);
+					}
 				}
 				ImGui::Separator();
 				ImGui::Checkbox("Cleanup temporary files", &gOptExportCleanup);
@@ -1959,9 +3631,13 @@ int main(int aParamc, char**aParams)
 				const char *encoders[] = {"NVENC", "AMF", "x264"};
 				const char *formats[] = {"mp4", "mkv", "gif"};
 				if (isGif)
+				{
 					ImGui::Text("Settings: %s | x%d | %g fps",
 						formats[gOptExportFormat],
 						gOptExportScale, gVideoFps);
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("GIF: ffmpeg palettegen/paletteuse at video fps.\nEncoder and CRF quality do not apply to GIF export.");
+				}
 				else
 					ImGui::Text("Settings: %s | %s | x%d | Q%d | %g fps",
 						formats[gOptExportFormat],
@@ -1974,18 +3650,9 @@ int main(int aParamc, char**aParams)
 					if (p < 0.0f) p = 0.0f;
 					if (p > 1.0f) p = 1.0f;
 					int pct = (int)(p * 100.0f);
-					// Custom progress bar (vendored ImGui has no ProgressBar):
-					// Dummy reserves the rect, DrawList fills it.
 					float barW = ImGui::GetContentRegionAvail().x;
 					if (barW < 50.0f) barW = 50.0f;
-					ImGui::Dummy(ImVec2(barW, 18.0f));
-					ImVec2 bMin = ImGui::GetItemRectMin();
-					ImVec2 bMax = ImGui::GetItemRectMax();
-					ImDrawList *bDraw = ImGui::GetWindowDrawList();
-					bDraw->AddRectFilled(bMin, bMax, 0xFF3A3A3A);
-					if (p > 0.0f)
-						bDraw->AddRectFilled(bMin, ImVec2(bMin.x + (bMax.x - bMin.x) * p, bMax.y), 0xFF3CA65C);
-					bDraw->AddRect(bMin, bMax, 0xFF808080);
+					ImGui::ProgressBar(p, ImVec2(barW, 18.0f));
 					// Elapsed + ETA from export start ticks
 					Uint32 elapsedMs = 0;
 					if (gExportStartTicks != 0)
@@ -2012,73 +3679,151 @@ int main(int aParamc, char**aParams)
 					{
 						start_video_export();
 					}
+					ImGui::SameLine();
+					if (ImGui::Button("Add to queue"))
+					{
+						ExportQueueJob job;
+						_snprintf(job.filename, sizeof(job.filename), "%s", gOptExportFilename);
+						job.format = gOptExportFormat;
+						job.encoder = gOptExportEncoder;
+						job.quality = gOptExportQuality;
+						job.scale = gOptExportScale;
+						job.in = gVideoExportIn;
+						job.out = gVideoExportOut;
+						gExportQueue.push_back(job);
+						ui_status_set(1, "Added to export queue (%d jobs)", (int)gExportQueue.size());
+					}
+					ImGui::SameLine();
+					if (ImGui::Button("Start queue") && !gExportQueue.empty())
+					{
+						gExportQueueRunning = true;
+						ExportQueueJob job = gExportQueue.front();
+						gExportQueue.erase(gExportQueue.begin());
+						export_apply_job(job);
+						export_clamp_range();
+						start_video_export();
+					}
+					ImGui::SameLine();
+					if (ImGui::Button("Clear queue")) gExportQueue.clear();
+					if (!gExportQueue.empty())
+						ImGui::Text("Queued: %d job(s)", (int)gExportQueue.size());
+					if (gVideoExportStatus[0])
+					{
+						ImVec4 col = (gVideoExportStatusKind == 2)
+							? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+							: (gVideoExportStatusKind == 1)
+								? ImVec4(0.45f, 0.90f, 0.55f, 1.0f)
+								: ImVec4(0.80f, 0.80f, 0.80f, 1.0f);
+						ImGui::TextColored(col, "%s", gVideoExportStatus);
+					}
 				}
 			}
 			ImGui::End();
 		}
 		
-		if (gOptImagesDocked)
-		{
-			//ImGui::SetNextWindowSize(ImVec2(828, 512));
-			//ImGui::Begin("Image", 0, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize);
-			ImGui::SetNextWindowSize(ImVec2(ImGui::GetIO().DisplaySize.x * 0.55f, ImGui::GetIO().DisplaySize.y-32));
-			ImGui::Begin("Image", 0, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize);
-		}
-		else
-		{
-			ImGui::Begin("Image", 0, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize);
-		}
-	
+		ImGui::Begin("Image");
 
-		if (gOptShowOriginal)
+		// Preview mode selector (M5/P1): tab-styled buttons, persisted in Config.
+		{
+			ImGui::PushID("preview_modes");
+			const char *previewModes[] = { "All", "Original", "Modified", "Result", "A/B" };
+			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 5.0f));
+			ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.26f, 0.45f, 0.78f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.32f, 0.52f, 0.85f, 1.0f));
+			for (int pi = 0; pi < 5; pi++)
+			{
+				if (pi) ImGui::SameLine();
+				if (ImGui::Selectable(previewModes[pi], gOptPreviewMode == pi, 0,
+					ImVec2(ImGui::CalcTextSize(previewModes[pi]).x + 20.0f, 0.0f)))
+					gOptPreviewMode = pi;
+			}
+			ImGui::PopStyleColor(2);
+			ImGui::PopStyleVar();
+			ImGui::PopID();
+		}
+		if (gOptPreviewMode < 0 || gOptPreviewMode > 4) gOptPreviewMode = 0;
+		bool splitView = (gOptPreviewMode == 4);
+		bool showOrig = !splitView && ((gOptPreviewMode == 0) ? (gOptShowOriginal != 0) : (gOptPreviewMode == 1));
+		bool showMod = !splitView && ((gOptPreviewMode == 0) ? (gOptShowModified != 0) : (gOptPreviewMode == 2));
+		bool showRes = !splitView && ((gOptPreviewMode == 0) ? (gOptShowResult != 0) : (gOptPreviewMode == 3));
+
+		if (splitView)
+		{
+			ImVec2 p0 = ImGui::GetCursorScreenPos();
+			ImVec2 sz((float)gDevice->mXRes, (float)gDevice->mYRes);
+			ImGui::InvisibleButton("##split_ab", sz);
+			if (ImGui::IsItemActive() && ImGui::IsMouseDown(0))
+			{
+				ImVec2 mp = ImGui::GetMousePos();
+				gOptSplitPos = (mp.x - p0.x) / sz.x;
+				if (gOptSplitPos < 0.0f) gOptSplitPos = 0.0f;
+				if (gOptSplitPos > 1.0f) gOptSplitPos = 1.0f;
+			}
+			float x = p0.x + sz.x * gOptSplitPos;
+			ImDrawList *dl = ImGui::GetWindowDrawList();
+			ImVec2 uv1((float)gDevice->mXRes / 1024.0f, (float)gDevice->mYRes / 512.0f);
+			ImVec2 p1(p0.x + sz.x, p0.y + sz.y);
+			dl->AddImage((ImTextureID)gTextureSpec, p0, p1, ImVec2(0, 0), uv1);
+			dl->PushClipRect(p0, ImVec2(x, p1.y), true);
+			dl->AddImage((ImTextureID)gTextureOrig, p0, p1, ImVec2(0, 0), uv1);
+			dl->PopClipRect();
+			dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), 0xFFFFFF40, 2.0f);
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("A/B split: left = Original, right = Result\\nDrag to move the divider");
+		}
+
+		if (showOrig)
 		{
 			ImVec2 tex_screen_pos = ImGui::GetCursorScreenPos();
 			ImGui::Image((ImTextureID)gTextureOrig, picsize, ImVec2(0, 0), ImVec2(gDevice->mXRes / 1024.0f, gDevice->mYRes / 512.0f));
 			if (ImGui::IsItemHovered())
 			{
+				update_hover_cell_from_item(2);
 				ImGui::BeginTooltip();
 				float focus_sz = 32.0f;
 				float focus_x = ImGui::GetMousePos().x - tex_screen_pos.x - focus_sz * 0.5f; if (focus_x < 0.0f) focus_x = 0.0f; else if (focus_x > gDevice->mXRes - focus_sz) focus_x = gDevice->mXRes - focus_sz;
 				float focus_y = ImGui::GetMousePos().y - tex_screen_pos.y - focus_sz * 0.5f; if (focus_y < 0.0f) focus_y = 0.0f; else if (focus_y > gDevice->mYRes - focus_sz) focus_y = gDevice->mYRes - focus_sz;
 				ImVec2 uv0 = ImVec2((focus_x) / 1024.0f, (focus_y) / 512.0f);
 				ImVec2 uv1 = ImVec2((focus_x + focus_sz) / 1024.0f, (focus_y + focus_sz) / 512.0f);
-				ImGui::Image((ImTextureID)gTextureOrig, ImVec2(128, 128), uv0, uv1, ImColor(255, 255, 255, 255), ImColor(255, 255, 255, 128));
+				ImGui::ImageWithBg((ImTextureID)gTextureOrig, ImVec2(128, 128), uv0, uv1, ImColor(255, 255, 255, 255), ImColor(255, 255, 255, 128));
 				ImGui::EndTooltip();
 			}
-			if (gOptShowModified || gOptShowResult) { ImGui::SameLine(); ImGui::Text(" "); ImGui::SameLine(); }
+			if (showMod || showRes) { ImGui::SameLine(); ImGui::Text(" "); ImGui::SameLine(); }
 		}
 
-		if (gOptShowModified)
+		if (showMod)
 		{
 			ImVec2 tex_screen_pos = ImGui::GetCursorScreenPos();
 			ImGui::Image((ImTextureID)gTextureProc, picsize, ImVec2(0, 0), ImVec2(gDevice->mXRes / 1024.0f, gDevice->mYRes / 512.0f));
 			if (ImGui::IsItemHovered())
 			{
+				update_hover_cell_from_item(1);
 				ImGui::BeginTooltip();
 				float focus_sz = 32.0f;
 				float focus_x = ImGui::GetMousePos().x - tex_screen_pos.x - focus_sz * 0.5f; if (focus_x < 0.0f) focus_x = 0.0f; else if (focus_x > gDevice->mXRes - focus_sz) focus_x = gDevice->mXRes - focus_sz;
 				float focus_y = ImGui::GetMousePos().y - tex_screen_pos.y - focus_sz * 0.5f; if (focus_y < 0.0f) focus_y = 0.0f; else if (focus_y > gDevice->mYRes - focus_sz) focus_y = gDevice->mYRes - focus_sz;
 				ImVec2 uv0 = ImVec2((focus_x) / 1024.0f, (focus_y) / 512.0f);
 				ImVec2 uv1 = ImVec2((focus_x + focus_sz) / 1024.0f, (focus_y + focus_sz) / 512.0f);
-				ImGui::Image((ImTextureID)gTextureProc, ImVec2(128, 128), uv0, uv1, ImColor(255, 255, 255, 255), ImColor(255, 255, 255, 128));
+				ImGui::ImageWithBg((ImTextureID)gTextureProc, ImVec2(128, 128), uv0, uv1, ImColor(255, 255, 255, 255), ImColor(255, 255, 255, 128));
 				ImGui::EndTooltip();
 			}
-			if (gOptShowResult) { ImGui::SameLine(); ImGui::Text(" "); ImGui::SameLine(); }
+			if (showRes) { ImGui::SameLine(); ImGui::Text(" "); ImGui::SameLine(); }
 		}
 
-		if (gOptShowResult)
+		if (showRes)
 		{
 			ImVec2 tex_screen_pos = ImGui::GetCursorScreenPos();
 			ImGui::Image((ImTextureID)gTextureSpec, picsize, ImVec2(0, 0), ImVec2(gDevice->mXRes / 1024.0f, gDevice->mYRes / 512.0f));
 			if (ImGui::IsItemHovered())
 			{
+				update_hover_cell_from_item(0);
 				ImGui::BeginTooltip();
 				float focus_sz = 32.0f;
 				float focus_x = ImGui::GetMousePos().x - tex_screen_pos.x - focus_sz * 0.5f; if (focus_x < 0.0f) focus_x = 0.0f; else if (focus_x > gDevice->mXRes - focus_sz) focus_x = gDevice->mXRes - focus_sz;
 				float focus_y = ImGui::GetMousePos().y - tex_screen_pos.y - focus_sz * 0.5f; if (focus_y < 0.0f) focus_y = 0.0f; else if (focus_y > gDevice->mYRes - focus_sz) focus_y = gDevice->mYRes - focus_sz;
 				ImVec2 uv0 = ImVec2((focus_x) / 1024.0f, (focus_y) / 512.0f);
 				ImVec2 uv1 = ImVec2((focus_x + focus_sz) / 1024.0f, (focus_y + focus_sz) / 512.0f);
-				ImGui::Image((ImTextureID)gTextureSpec, ImVec2(128, 128), uv0, uv1, ImColor(255, 255, 255, 255), ImColor(255, 255, 255, 128));
+				ImGui::ImageWithBg((ImTextureID)gTextureSpec, ImVec2(128, 128), uv0, uv1, ImColor(255, 255, 255, 255), ImColor(255, 255, 255, 128));
 				ImGui::EndTooltip();
 			}
 
@@ -2086,10 +3831,14 @@ int main(int aParamc, char**aParams)
 
 		}
 
-		ImGui::Checkbox("Original", &gOptShowOriginal); ImGui::SameLine();
-		ImGui::Checkbox("Modified", &gOptShowModified); ImGui::SameLine();
-		ImGui::Checkbox("Result", &gOptShowResult); ImGui::SameLine();
-		ImGui::Checkbox("Dock images", &gOptImagesDocked);
+		if (gOptPreviewMode == 0)
+		{
+			ImGui::PushID("preview_visible");
+			ImGui::Checkbox("Original", &gOptShowOriginal); ImGui::SameLine();
+			ImGui::Checkbox("Modified", &gOptShowModified); ImGui::SameLine();
+			ImGui::Checkbox("Result", &gOptShowResult);
+			ImGui::PopID();
+		}
 
 		if (gVideoMode)
 		{
@@ -2100,11 +3849,21 @@ int main(int aParamc, char**aParams)
 			float tlFrameH = ImGui::GetTextLineHeight() + ImGui::GetStyle().FramePadding.y * 2.0f;
 			float tlPadY = ImGui::GetStyle().FramePadding.y + tlFrameH * 0.5f;
 			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, tlPadY));
-			if (ImGui::SliderInt("##timeline", &gVideoCurrentFrame, 0,
-				(gVideoTotalFrames > 1) ? (gVideoTotalFrames - 1) : 1,
-				"Frame %.0f"))
 			{
-				gVideoPendingFrame = gVideoCurrentFrame;
+				static int s_scrubCounter = 0;
+				int skip = (gOptScrubSkip < 1) ? 1 : gOptScrubSkip;
+				if (ImGui::SliderInt("##timeline", &gVideoCurrentFrame, 0,
+					(gVideoTotalFrames > 1) ? (gVideoTotalFrames - 1) : 1,
+					"Frame %.0f"))
+				{
+					if (skip <= 1 || (s_scrubCounter % skip) == 0)
+						gVideoPendingFrame = gVideoCurrentFrame;
+					s_scrubCounter++;
+				}
+				if (ImGui::IsItemDeactivatedAfterEdit())
+					gVideoPendingFrame = gVideoCurrentFrame;
+				if (!ImGui::IsItemActive())
+					s_scrubCounter = 0;
 			}
 			ImGui::PopStyleVar();
 
@@ -2178,8 +3937,16 @@ int main(int aParamc, char**aParams)
 			if (ImGui::Button(">|"))
 				gVideoPendingFrame = gVideoTotalFrames - 1;
 			ImGui::SameLine();
+			if (ImGui::Button("In"))
+				gVideoPendingFrame = gVideoExportIn;
+			ImGui::SameLine();
+			if (ImGui::Button("Out"))
+				gVideoPendingFrame = gVideoExportOut;
+			ImGui::SameLine();
 			if (ImGui::Button(gVideoPlaying ? "||##play" : ">##play"))
 				gVideoPlaying = !gVideoPlaying;
+			ImGui::SameLine();
+			ImGui::Checkbox("Loop", &gOptVideoLoop);
 			ImGui::SameLine();
 
 			int sec = (int)(gVideoCurrentFrame / gVideoFps);
@@ -2188,6 +3955,14 @@ int main(int aParamc, char**aParams)
 				sec / 60, sec % 60,
 				totalSec / 60, totalSec % 60,
 				gVideoFps);
+			if (ImGui::IsItemHovered() && gLastProcessMs > 0.0f)
+				ImGui::SetTooltip("Last processing time: %.1f ms", gLastProcessMs);
+			if (gVideoRequestInFlight)
+			{
+				ImGui::SameLine();
+				ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "loading...");
+			}
+
 
 			// Export range markers are dragged with RMB (right mouse button):
 			// grab the marker's triangle/column and move it, LMB keeps scrubbing
@@ -2336,34 +4111,9 @@ int main(int aParamc, char**aParams)
 					ImGui::SameLine();
 					if (ImGui::Button("Paste key"))
 					{
-						// Find existing key at current frame or insert new
-						int existingIdx = -1;
-						for (int i = 0; i < gKeyframeCount; i++)
-						{
-							if (gKeyframes[i].frame == gVideoCurrentFrame)
-							{
-								existingIdx = i;
-								break;
-							}
-						}
-						if (existingIdx >= 0)
-						{
-							// Replace snapshot
-							if (gKeyframes[existingIdx].snapshot)
-								json_value_free(gKeyframes[existingIdx].snapshot);
-							gKeyframes[existingIdx].snapshot = json_value_deep_copy(gKeyframeClipboard);
-						}
-						else
-						{
-							// Insert new keyframe
-							if (gKeyframeCount < KEYFRAME_MAX)
-							{
-								gKeyframes[gKeyframeCount].frame = gVideoCurrentFrame;
-								gKeyframes[gKeyframeCount].snapshot = json_value_deep_copy(gKeyframeClipboard);
-								gKeyframeCount++;
-							}
-						}
-						keyframe_mark_sidecar_dirty();
+						// Replace or insert at current frame (keeps sorted order)
+						keyframe_set_snapshot(gVideoCurrentFrame,
+							json_value_deep_copy(gKeyframeClipboard));
 						gKeyframeSuspendCapture = true;
 						keyframe_apply(gVideoCurrentFrame);
 						gKeyframeSuspendCapture = false;
@@ -2437,22 +4187,151 @@ int main(int aParamc, char**aParams)
 
 		}
 
-		if (!gOptImagesDocked)
-		{
-			ImGui::End();
-
-//			ImGui::SetNextWindowSize(ImVec2(828, 400));
-//			ImGui::Begin("Modifiers", 0, ImGuiWindowFlags_NoResize);
-			ImGui::SetNextWindowSize(ImVec2(ImGui::GetIO().DisplaySize.x * 0.55f, ImGui::GetIO().DisplaySize.y-32));
-			ImGui::Begin("Modifiers", 0, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize);
-		}
-		ImGui::BeginChild("Mod");
-		int gDirtyPreUI = gDirty;
-		modifier_ui();
-		ImGui::EndChild();
 		ImGui::End();
 
-		// Auto-capture: if modifier UI changed gDirty from 0→1 in video mode
+		int gDirtyPreUI = gDirty;
+		if (ImGui::Begin("Modifiers"))
+		{
+			// Presets bar (M5): named snapshots in <startup>/presets/*.json
+			static std::vector<std::string> s_presetList;
+			static int s_presetSel = -1;
+			static char s_presetName[64] = "";
+			static bool s_presetRefresh = true;
+			static bool s_renameMode = false;
+			static std::string s_presetDir;
+			if (s_presetRefresh)
+			{
+				s_presetRefresh = false;
+				preset_list_names(s_presetList);
+				preset_dir_path(s_presetDir);
+				if (s_presetSel >= (int)s_presetList.size())
+					s_presetSel = (int)s_presetList.size() - 1;
+			}
+			ImGui::TextUnformatted("Presets");
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", s_presetDir.c_str());
+			ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+			const char *curPre = (s_presetSel >= 0 && s_presetSel < (int)s_presetList.size())
+				? s_presetList[s_presetSel].c_str() : "(no presets)";
+			if (ImGui::BeginCombo("##preset_list", curPre))
+			{
+				for (int pi = 0; pi < (int)s_presetList.size(); pi++)
+				{
+					bool sel = (pi == s_presetSel);
+					if (ImGui::Selectable(s_presetList[pi].c_str(), sel)) s_presetSel = pi;
+					if (sel) ImGui::SetItemDefaultFocus();
+				}
+				if (s_presetList.empty())
+					ImGui::TextDisabled("No presets yet");
+				ImGui::EndCombo();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Load") && s_presetSel >= 0 && s_presetSel < (int)s_presetList.size())
+			{
+				std::string p = platform::path_join(s_presetDir, s_presetList[s_presetSel] + ".json");
+				loadpreset_file(p.c_str());
+			}
+			ImGui::SameLine();
+			{
+				static int s_presetDelSel = -1;
+				static Uint32 s_presetDelTick = 0;
+				bool delArmed = (s_presetSel >= 0 && s_presetDelSel == s_presetSel &&
+					SDL_GetTicks() - s_presetDelTick < 3000);
+				if (ImGui::Button(delArmed ? "Confirm?" : "Del") && s_presetSel >= 0 && s_presetSel < (int)s_presetList.size())
+				{
+					if (delArmed)
+					{
+						std::string p = platform::path_join(s_presetDir, s_presetList[s_presetSel] + ".json");
+						if (platform::remove_file(p))
+							ui_status_set(1, "Preset deleted: %s", s_presetList[s_presetSel].c_str());
+						else
+							ui_status_set(2, "Failed to delete preset");
+						s_presetDelSel = -1;
+						s_presetRefresh = true;
+					}
+					else
+					{
+						s_presetDelSel = s_presetSel;
+						s_presetDelTick = SDL_GetTicks();
+					}
+				}
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Ren") && s_presetSel >= 0 && s_presetSel < (int)s_presetList.size())
+			{
+				strncpy(s_presetName, s_presetList[s_presetSel].c_str(), sizeof(s_presetName) - 1);
+				s_presetName[sizeof(s_presetName) - 1] = 0;
+				s_renameMode = true;
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Refresh")) { s_presetRefresh = true; s_renameMode = false; }
+
+			ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+			ImGui::InputTextWithHint("##preset_name", "preset name", s_presetName, sizeof(s_presetName));
+			ImGui::SameLine();
+			{
+				static char s_overwriteConfirm[64] = "";
+				static Uint32 s_overwriteTick = 0;
+				bool owArmed = s_presetName[0] && strcmp(s_overwriteConfirm, s_presetName) == 0 &&
+					SDL_GetTicks() - s_overwriteTick < 3000;
+				const char *saveLabel = s_renameMode ? "Rename" : (owArmed ? "Overwrite?" : "Save as");
+				if (ImGui::Button(saveLabel) && s_presetName[0])
+				{
+					char safe[64];
+					preset_sanitize_name(s_presetName, safe, sizeof(safe));
+					std::string p = platform::path_join(s_presetDir, std::string(safe) + ".json");
+					if (s_renameMode && s_presetSel >= 0 && s_presetSel < (int)s_presetList.size())
+					{
+						std::string oldPath = platform::path_join(s_presetDir, s_presetList[s_presetSel] + ".json");
+						if (safe[0] && oldPath != p && !platform::file_exists(p))
+						{
+							std::error_code ec;
+							std::filesystem::rename(std::filesystem::u8path(oldPath), std::filesystem::u8path(p), ec);
+							if (!ec)
+							{
+								s_presetRefresh = true;
+								s_renameMode = false;
+								s_presetName[0] = 0;
+							}
+							else
+								ui_status_set(2, "Failed to rename preset");
+						}
+						else if (!safe[0])
+							s_renameMode = false;
+						else if (oldPath != p)
+							ui_status_set(2, "Preset name already exists");
+						else
+							s_renameMode = false;
+					}
+					else
+					{
+						bool exists = safe[0] && platform::file_exists(p);
+						if (exists && !owArmed)
+						{
+							strncpy(s_overwriteConfirm, s_presetName, sizeof(s_overwriteConfirm) - 1);
+							s_overwriteConfirm[sizeof(s_overwriteConfirm) - 1] = 0;
+							s_overwriteTick = SDL_GetTicks();
+						}
+						else
+						{
+							if (preset_save_named(s_presetName))
+							{
+								s_presetRefresh = true;
+								s_presetName[0] = 0;
+							}
+							s_overwriteConfirm[0] = 0;
+						}
+					}
+				}
+			}
+			ImGui::Separator();
+
+			ImGui::BeginChild("Mod");
+			modifier_ui();
+			ImGui::EndChild();
+		}
+		ImGui::End();
+
+		// Auto-capture: if modifier UI changed gDirty from 0->1 in video mode
 		if (gVideoMode && gKeyframesLoaded && !gKeyframeSuspendCapture
 			&& gDirty == 1 && gDirtyPreUI == 0)
 		{
@@ -2468,7 +4347,9 @@ int main(int aParamc, char**aParams)
 
 		if (gDirtyPic && !gVideoMode)
 		{
-			if (gSourceImageData)
+			// Loaded images are reloaded from disk (fresh source pixels);
+			// the startup fractal is regenerated and re-registered as source.
+			if (gSourceImageName && gSourceImageData)
 				loadimg(gSourceImageName);
 			else
 				generateimg();
@@ -2476,17 +4357,65 @@ int main(int aParamc, char**aParams)
 
 		if (gVideoExportActive)
 			poll_video_export();
+		if (gExportQueueRunning && !gVideoExportActive && !gExportRunning)
+		{
+			if (!gExportQueue.empty())
+			{
+				ExportQueueJob job = gExportQueue.front();
+				gExportQueue.erase(gExportQueue.begin());
+				export_apply_job(job);
+				export_clamp_range();
+				start_video_export();
+			}
+			else
+				gExportQueueRunning = false;
+		}
+
+		// Undo/Redo history: record debounced edits from UI/menu changes.
+		if (s_histSkipNextNote)
+		{
+			s_histSkipNextNote = false;
+			history_set_baseline();
+		}
+		else if (gDirty && !(gVideoMode && gKeyframesLoaded))
+		{
+			history_note_change();
+		}
+		else if (gDirty)
+		{
+			// Keyframe mode: edits belong to the current keyframe, not history.
+			s_histSkipNextNote = true;
+		}
+		if (s_histPending && SDL_GetTicks() - s_histLastEditTick >= kHistDebounceMs)
+			history_commit_pending();
 
 		if (gDirty)
 		{
-			process_image();
-			gDevice->filter();
+			bool asyncOk = (gOptAsyncPreview != 0) && gSourceImageData && gSourceImageX > 0 && gSourceImageY > 0 &&
+				!gVideoExportActive && !gExportRunning;
+			if (asyncOk)
+			{
+				preview_async_submit();
+				gDirty = 0;
+				gDirtyPic = 0;
+			}
+			else
+			{
+				Uint64 t0 = SDL_GetPerformanceCounter();
+				process_image();
+				gDevice->filter();
+				gImageEpoch++;
+				Uint64 t1 = SDL_GetPerformanceCounter();
+				Uint64 freq = SDL_GetPerformanceFrequency();
+				if (freq > 0)
+					gLastProcessMs = (float)((double)(t1 - t0) * 1000.0 / (double)freq);
 
-			update_texture(gTextureProc, gBitmapProc);
-			update_texture(gTextureSpec, gBitmapSpec);
-			
-			gDirty = 0;
-			gDirtyPic = 0;
+				update_texture(gTextureProc, gBitmapProc);
+				update_texture(gTextureSpec, gBitmapSpec);
+
+				gDirty = 0;
+				gDirtyPic = 0;
+			}
 
 #ifdef _WIN32
 			if (gOptTopmost)
@@ -2497,25 +4426,100 @@ int main(int aParamc, char**aParams)
 				
 		}
 
+		preview_async_poll();
+		keyframe_thumbs_poll();
+
 		// Debounced keyframe sidecar write: flush ~500ms after the last change (2.3)
 		if (gKeyframesSidecarDirty && SDL_GetTicks() - gKeyframesSidecarLastChange >= 500)
 			keyframe_flush_sidecar();
+
+		// Periodic workspace autosave (M5)
+		{
+			Uint32 now = SDL_GetTicks();
+			if (s_autosaveDirty && s_autosaveLastTick == 0)
+				s_autosaveLastTick = now;
+			if (gOptAutosave && s_autosaveDirty && !gVideoExportActive
+				&& now - s_autosaveLastTick >= kAutosaveIntervalMs)
+			{
+				char ap[MAX_PATH];
+				autosave_path(ap, sizeof(ap));
+				if (saveworkspace_to(ap))
+				{
+					s_autosaveDirty = false;
+					s_autosaveLastTick = 0;
+				}
+				else
+					s_autosaveLastTick = now;
+			}
+		}
+
+        // Unsaved changes prompt before quitting.
+        if (s_quitRequested)
+        {
+            s_quitRequested = false;
+            ImGui::OpenPopup("Unsaved changes##quit");
+        }
+        if (ImGui::BeginPopupModal("Unsaved changes##quit", NULL, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            ImGui::TextUnformatted("The workspace has unsaved changes.");
+            if (ImGui::Button("Save"))
+            {
+                saveworkspace();
+                if (!s_workspaceDirty) { done = true; ImGui::CloseCurrentPopup(); }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Discard"))
+            {
+                done = true;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
 
         // Rendering
         glViewport(0, 0, (int)ImGui::GetIO().DisplaySize.x, (int)ImGui::GetIO().DisplaySize.y);
         glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui::Render();
+        if (uiSmoke)
+        {
+            if (GImGui->DebugDrawIdConflictsId != 0 || GImGui->HoveredIdPreviousFrameItemCount > 1)
+            {
+                uiSmokeIdConflicts++;
+                if (uiSmokeIdConflicts <= 3)
+                    fprintf(stderr, "ui-smoke: ID conflict at frame %d (count=%d)\n",
+                        uiSmokeFrame, GImGui->HoveredIdPreviousFrameItemCount);
+            }
+        }
+        ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
 
-        // Process pending frame load (outside ImGui render pass to avoid blocking the UI)
+        // Queue pending scrub request (outside ImGui render pass). The actual
+        // ffmpeg decode runs on the FrameLoader worker thread; completed
+        // frames are applied by poll_video_frame() without blocking the UI.
         if (gVideoPendingFrame >= 0)
         {
-            get_video_frame(gVideoPendingFrame);
+            int seekFrame = gVideoPendingFrame;
+            request_video_frame(seekFrame);
             gVideoPendingFrame = -1;
+            if (gVideoPlaying)
+            {
+                video_audio_restart_at(seekFrame);
+                gAudioWasWant = gAudioShouldPlay;
+            }
         }
+        bool dirtyBeforePoll = (gDirty != 0);
+        poll_video_frame();
+        if (!dirtyBeforePoll && gDirty)
+            s_histSkipNextNote = true;  // frame/keyframe apply, not a user edit
 
-        // Video playback: auto-advance frames at the video's FPS
-        if (gVideoMode && gVideoPlaying && !gVideoExportActive && !gExportRunning)
+        // Video playback: auto-advance frames at the video's FPS. Only issue
+        // the next request when the previous frame has arrived, so a slow
+        // decode slows playback instead of flooding/skipping frames.
+        if (gVideoMode && gVideoPlaying && !gVideoExportActive && !gExportRunning
+            && !gVideoRequestInFlight)
         {
             Uint32 now = SDL_GetTicks();
             Uint32 frameMs = (gVideoFps > 0.0) ? (Uint32)(1000.0 / gVideoFps) : 40;
@@ -2527,26 +4531,56 @@ int main(int aParamc, char**aParams)
                 if (gVideoExportOut >= 0 && gVideoExportOut < gVideoTotalFrames)
                     playEnd = gVideoExportOut;
                 if (next <= playEnd)
-                    get_video_frame(next);
+                    request_video_frame(next);
+                else if (gOptVideoLoop)
+                {
+                    int loopStart = (gVideoExportIn >= 0 && gVideoExportIn <= playEnd) ? gVideoExportIn : 0;
+                    request_video_frame(loopStart);
+                    video_audio_restart_at(loopStart);
+                    gAudioWasWant = gAudioShouldPlay;
+                }
                 else
                     gVideoPlaying = false;
             }
         }
 
+        video_audio_sync();
         SDL_GL_SwapWindow(window);
+        if (uiSmoke)
+        {
+            uiSmokeFrame++;
+            if (uiSmokeFrame >= uiSmokeFrames)
+                done = true;
+        }
     }
 
     // Don't lose keyframe edits made within the debounce window (2.3)
     keyframe_flush_sidecar();
+    gFrameLoader.stop();
+    preview_async_stop();
+    keyframe_thumbs_clear();
+    video_audio_shutdown();
+
+    if (uiSmoke)
+    {
+        if (uiSmokeIdConflicts > 0)
+            fprintf(stderr, "FAIL ui_smoke: %d ID conflict frame(s)\n", uiSmokeIdConflicts);
+        else
+            fprintf(stderr, "PASS ui_smoke: %d frames, no ID conflicts\n", uiSmokeFrame);
+    }
 
     // Cleanup
     if (!pipe_mode)
     {
-        ImGui_ImplSdl_Shutdown();
+        ImGui_ImplOpenGL2_Shutdown();
+        ImGui_ImplSDL2_Shutdown();
+        ImGui::DestroyContext();
         SDL_GL_DeleteContext(glcontext);  
         SDL_DestroyWindow(window);
         SDL_Quit();
     }
 
+    if (uiSmoke && uiSmokeIdConflicts > 0)
+        return 2;
     return 0;
 }

@@ -1,4 +1,4 @@
-# Image Spectrumizer 5.9
+# Image Spectrumizer 5.9.6
 
 ![Screenshot](img2spec2.jpg)
 
@@ -46,18 +46,42 @@ Dithering engine is powered by vendored [libdither](https://github.com/robertkis
 
 PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 
+### Desktop UI
+
+- Modern **Dear ImGui 1.93.2 docking** layout: `Image`/`Zoomed*` centre, `Modifiers`/`Export`/`Keyframes` right, `Add Modifiers`/`Options` left, `Histograms`/`Cell inspector`/`Attrib/bitmap` bottom; drag, tab and save layout (Window → Reset layout restores default).
+- **Undo/Redo** (snapshot-based, debounced, `Ctrl+Z` / `Ctrl+Y`, Edit menu); in keyframe mode separate undo/redo for the keyframe table.
+- **Presets**: Modifiers panel lists `<config>/presets/*.json` (Load/Del/Rename/Save as/Refresh) with built-in starters; File → Load/Save preset dialogs for arbitrary paths; overwrite/delete confirmations and status messages.
+- **Autosave** every 60 s while editing: `<video>.autosave.isw` next to the video in video mode, `<config>/img2spec_autosave.isw` otherwise (File → Recover autosave).
+- **Preview modes**: `All | Original | Modified | Result | A/B` (A/B = draggable split between Original and Result), persisted in workspace.
+- **Dither galleries** with live thumbnails: Ordered (43), Error Diffusion (19), Mono Dither (11 families); click a thumbnail to pick, parametric ordered entries follow current Variable/Gradient settings.
+- **Palette editor** window: edit device palette colors, export/import palette JSON, reset defaults (invalidates palette tables and dither caches).
+- **Keyframe thumbnails** (async source-frame mini previews in the Keyframes list)
+- **Attrib/bitmap view** stays in sync with async preview (ZX/C64 attributes and bitmaps are copied back from the worker device)
+- Linux `.deb` release artifact (system SDL2/GTK3; see `packaging/linux/make_deb.sh`)
+- **Cell inspector** window + zoomed tooltips (cell/pixel, Result/Modified/Original RGB, ZX attribute/ink/paper/bright/flash); hover tracking also on main previews.
+- **Themes** Classic/Dark/Light and **UI scale** 0.75–2.0x (HiDPI) in Options.
+- Per-user configuration directory (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): presets, autosave, `imgui.ini`, crash log.
+- Unsaved-changes prompt on exit; keyboard shortcuts `Ctrl+O` (load workspace), `Ctrl+S` (save), `Ctrl+E` (export video), `Space`/arrows in video mode.
+- **File → Recent** list of the last 10 workspaces/images/videos (persisted in `<config>/recent.txt`); keyframe sidecars are stored next to the video (`<video>.keyframes.json`, legacy cwd path read as fallback).
+
 ### Video Mode
 
 - Load video files (MP4, MOV, AVI, etc.) via ffmpeg
 - Double-height timeline slider with frame-by-frame navigation
 - Play/pause with forward/backward skip buttons
 - All modifiers apply to every frame in real time
-- Export via File → Export video... (Windows GUI): mp4 / mkv with NVIDIA NVENC (HEVC), AMD AMF (HEVC), or software x264 (H.264); gif via palettegen+paletteuse (no audio)
+- Export via File → Export video... : mp4 / mkv with NVIDIA NVENC (HEVC), AMD AMF (HEVC), or software x264 (H.264); gif via palettegen+paletteuse (no audio)
 - Configurable quality (CRF/QP, mp4/mkv) and scale multiplier (1x-32x)
 - Export range: In/Out markers with RMB-drag on the timeline (LMB keeps scrubbing), sliders + exact frame fields in the Export window; off-range timeline parts are dimmed
 - Audio muxed from source during encoding (single pass, AAC; cut to the export range)
+- Playback **Loop** (repeats In–Out), scrub **frame skip** (refresh every N-th frame), In/Out jump buttons, `loading...` indicator and last-frame processing time
+- Export **presets** (MP4 x1/x4, MKV x2, GIF x2), **export queue** (Add to queue / Start queue / Clear queue), ffmpeg/ffprobe status check, rough output size/time estimate
+- **Audio playback** during video preview (ffmpeg PCM → SDL2 audio; follows Play/Pause/seek/Loop and In/Out range; Options → Mute video audio)
+- Export formats validated by end-to-end test `video_export_e2e`
+- Exports without keyframes/dumps automatically use parallel `--pipe-workers` (up to 8 workers) for faster encoding
+- GUI preview processed asynchronously in a worker thread with drop-frame (Options → Async GUI preview, default on; GL uploads stay on the main thread)
 
-GUI export, progress, and cancellation are currently implemented only on Windows. On macOS, use the [Terminal video pipeline](#macos); the GUI's **Start export** button does not start an export.
+GUI export, progress and cancellation use the cross-platform triple-pipe pipeline (`ffmpeg → img2spec --pipe → ffmpeg`) and work on Windows, Linux and macOS. The [Terminal video pipeline](#macos) remains available for scripting; ffmpeg and ffprobe must be in PATH (or next to the executable).
 
 ### Video Keyframes
 
@@ -69,6 +93,7 @@ GUI export, progress, and cancellation are currently implemented only on Windows
 - Navigation buttons: `|< key`, `< key`, `> key`, `>| key`
 - Sidecar storage: `<video>.keyframes.json` next to the video file
 - Full snapshots: modifier stack, device type, and all options
+- **Keyframes window** (dockable): key list with frame/modifier count, jump by click, Add/Update, Delete, Copy/Paste, Undo/Redo key, interpolation with Linear / Ease in-out curve, live-vs-keyframe mismatch indicator
 
 ### CLI & Pipe Mode
 
@@ -83,15 +108,22 @@ img2spec_video input.png workspace.isw -p output.png
 | `-i <file>` | Save assembler include output |
 | `-s <file>` | Save SCR output |
 | `--pipe --width W --height H` | Read raw RGB24 frames from stdin and write RGBA frames to stdout |
+| `--pipe-workers N` | Parallel processing of `--pipe` frames (N isolated worker contexts, ordered output; serial fallback with keyframes/dumps) |
 | `--interpolate` | Enable keyframe interpolation in pipe mode |
 | `--keys <file>` | Load keyframes for per-frame parameter switching |
 | `--dump-scr <dir>` | Save every processed frame as raw device dump (`frame%06d.<ext>`) into `<dir>` |
 | `--dump-png <dir>` | Save every processed frame as PNG (`frame%06d.png`) into `<dir>` |
+| `--preset <file>` | Apply a preset JSON (Device + Stack snapshot) before processing/export |
+| `--batch <in-dir> <out-dir>` | Convert every image in a folder (no GUI) |
+| `--batch-format <fmt>` | Batch output format: `png` (default), `scr`, `h`, `inc` |
+| `--batch-recursive` | Recurse into subfolders during `--batch` |
+| `--batch-stdin` | Read JSON lines `{"input":"...","output":"...","format":"png"}` from stdin |
+| `--version`, `--help` | Print version / short CLI usage and exit (no GUI) |
 
 Dump extensions depend on the device: ZX Spectrum / ZXHalfTile → `.scr`, ZX3x64 → `.3sc`
 (1 pixel set + 2 attribute sets, non-standard), C64Hires → `.h64`, C64Multicolor → `.m64`.
 
-`-p` writes a PNG image, not a video. `--batch-stdin` and `--headless` are not implemented. `--pipe` processes frames without opening the GUI. See the complete [macOS example](#macos) below.
+`-p` writes a PNG image, not a video. `--headless` is not implemented. `--pipe`, one-shot exports and `--batch` run without opening the GUI. See the complete [macOS example](#macos) below.
 
 ### Video Export Pipeline
 
@@ -118,8 +150,8 @@ ffmpeg (decode) -> img2spec_video --pipe (process) -> ffmpeg (encode + scale)
   (numbering matches `--keys` frames)
 - **Cleanup temporary files** removes the 6 service files (`img2spec_export.isw`,
   `img2spec_export_keys.json`, `img2spec_export_progress.txt`, `img2spec_export_decode_progress.txt`,
-  `img2spec_export.bat`,
-  `img2spec_export_stderr.log`) **plus** everything inside `temp/scr` and `temp/png`
+  `img2spec_export_stderr.log`; a legacy `img2spec_export.bat` from older builds is
+  removed too if present) **plus** everything inside `temp/scr` and `temp/png`
   (the directories themselves are removed too); with Cleanup off all of it stays in `temp/`
 
 ---
@@ -170,7 +202,7 @@ For saved modifiers, add `workspace.isw` before `--pipe`. Set `--width` and `--h
 
 ### Visual Studio
 
-Open `img2spectrum.vcxproj`. v120 toolset (VS2013). Win32 and x64 configs. SDL2 expected at `\libraries\sdl2\`.
+Generate the solution with CMake (`cmake -S . -B build -A x64 -DSDL2_DIR="<sdl2>\cmake"`), then open `build/Img2Spec.sln` (VS2022 toolset, x64 Release). The old pre-CMake `img2spectrum.vcxproj` is not maintained (libdither requires C11).
 
 ### MinGW cross-compile (Linux to Windows)
 

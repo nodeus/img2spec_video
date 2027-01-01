@@ -115,7 +115,8 @@ public:
 					for (j = 0; j < 8; j++)
 					{
 						int loc = (y * cellht + i) * gDevice->mXRes + x * 8 + j;
-						int r = rgb_to_speccy_pal(gBitmapProc[loc], palofs, 64);
+						int idx = gBitmapSpec[loc];
+						int r = (idx >= palofs && idx < palofs + 64) ? idx : rgb_to_speccy_pal(gBitmapProc[loc], palofs, 64);
 						gBitmapSpec[loc] = r;
 						counts[r]++;
 					}
@@ -316,6 +317,9 @@ public:
 
 	virtual void attr_bitm()
 	{
+		if (mAttrEpoch != gImageEpoch)
+		{
+		mAttrEpoch = gImageEpoch;
 		int cellht;
 		switch (mOptCellSize)
 		{
@@ -357,6 +361,7 @@ public:
 		update_texture(gTextureAttr, gBitmapAttr);
 		update_texture(gTextureAttr2, gBitmapAttr2);
 		update_texture(gTextureBitm, gBitmapBitm);
+		}
 
 		ImVec2 picsize((float)gDevice->mXRes, (float)gDevice->mYRes);
 		ImGui::Image((ImTextureID)gTextureAttr, picsize, ImVec2(0, 0), ImVec2(gDevice->mXRes / 1024.0f, gDevice->mYRes / 512.0f)); ImGui::SameLine(); ImGui::Text(" "); ImGui::SameLine();

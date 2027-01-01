@@ -1,4 +1,4 @@
-# Image Spectrumizer 5.9 — Описание
+# Image Spectrumizer 5.9.6 — Описание
 
 GUI-утилита для конвертации изображений в формат ZX Spectrum и других ретро-платформ, с **обработкой видео**, **интерполяцией ключевых кадров**, **CLI-режимом пайпов** и **дизерингом на libdither** (19 ядер error diffusion, 43 ordered-матрицы, 10 режимов цветовой дистанции, моно-дизеринг).
 
@@ -42,18 +42,43 @@ ScalePos, Quantize, Ordered Dither, Error Diffusion Dither, Mono Dither, Edge, B
 
 PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассемблер-include (`.inc`)
 
+### Десктопный UI
+
+- Современный **Dear ImGui 1.93.2 docking**: `Image`/`Zoomed*` в центре, `Modifiers`/`Export`/`Keyframes` справа, `Add Modifiers`/`Options` слева, `Histograms`/`Cell inspector`/`Attrib/bitmap` снизу; окна можно перетаскивать, объединять во вкладки, раскладка сохраняется (Window → Reset layout сбрасывает).
+- **Undo/Redo** (снапшоты, дебаунс, `Ctrl+Z`/`Ctrl+Y`, меню Edit); в режиме keyframes — отдельные undo/redo таблицы ключей.
+- **Пресеты**: панель Modifiers показывает `<config>/presets/*.json` (Load/Del/Ren/Save as/Refresh) + встроенные стартовые пресеты; File → Load/Save preset для произвольных путей; подтверждения перезаписи/удаления, статус-сообщения.
+- **Автосохранение** раз в 60 с при изменениях: в видео-режиме `<video>.autosave.isw` рядом с видео, иначе `<config>/img2spec_autosave.isw` (File → Recover autosave).
+- **Режимы превью**: `All | Original | Modified | Result | A/B` (A/B — перетаскиваемая граница Original/Result), сохраняется в workspace.
+- **Галереи dither** с превью: Ordered (43), Error Diffusion (19), Mono Dither (11 семейств); клик выбирает паттерн, параметрические ordered учитывают текущие Variable/Gradient.
+- **Palette editor**: редактирование цветов палитры устройства, экспорт/импорт палитры JSON, сброс к дефолту (с инвалидацией таблиц и кэшей dither).
+- Linux `.deb` в релизных артефактах (системные SDL2/GTK3; см. `packaging/linux/make_deb.sh`)
+- **Превью ключей**: миниатюры исходных кадров в списке окна Keyframes (асинхронно)
+- **Окно Attrib/bitmap** обновляется вместе с асинхронным превью (атрибуты и битмапы ZX/C64 копируются из worker-устройства)
+- **Инспектор ячейки** и тултипы в Zoomed-видах (ячейка/пиксель, RGB Result/Modified/Original, атрибут ZX, ink/paper/bright/flash); работает и на основных превью.
+- **Темы** Classic/Dark/Light и **масштаб UI** 0.75–2.0x (HiDPI) в Options.
+- Пользовательский конфиг-каталог (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): пресеты, автосейв, `imgui.ini`, crash log.
+- Предупреждение о несохранённых изменениях при выходе; горячие клавиши `Ctrl+O` (workspace), `Ctrl+S` (сохранить), `Ctrl+E` (экспорт видео), `Space`/стрелки в видео.
+- Встроенные горячие клавиши и подсказки для color distance, конвертации ZX, энкодеров/качества, семейств MonoDither.
+- **File → Recent**: последние 10 workspace/изображений/видео (хранятся в `<config>/recent.txt`); sidecar keyframes пишется рядом с видео (`<video>.keyframes.json`, старый путь в cwd читается как fallback).
+
 ### Видео-режим
 
 - Загрузка видеофайлов (MP4, MOV, AVI и др.) через ffmpeg
 - Таймлайн двойной высоты с перемоткой по кадрам
 - Воспроизведение/пауза, кнопки пропуска кадров
 - Все модификаторы применяются к каждому кадру в реальном времени
-- Экспорт через File → Export video... (GUI на Windows): mp4 / mkv с NVIDIA NVENC (HEVC), AMD AMF (HEVC) или x264 (H.264); gif через palettegen+paletteuse (без аудио)
+- Экспорт через File → Export video... : mp4 / mkv с NVIDIA NVENC (HEVC), AMD AMF (HEVC) или x264 (H.264); gif через palettegen+paletteuse (без аудио)
 - Настройка качества (CRF/QP, mp4/mkv) и множителя масштаба (1x-32x)
 - Диапазон экспорта: маркеры In/Out с перетаскиванием ПКМ на таймлайне (ЛКМ продолжает листать кадры), слайдеры + точный ввод номера кадра в окне экспорта; части вне диапазона на таймлайне затемнены
 - Аудио мультиплексируется из источника в процессе кодирования (один проход, AAC; обрезается под диапазон экспорта)
+- **Loop** (повтор диапазона In–Out), **frame skip** при скраббинге (обновление каждый N-й кадр), кнопки перехода In/Out, индикатор `loading...` и время обработки последнего кадра
+- **Пресеты экспорта** (MP4 x1/x4, MKV x2, GIF x2), **очередь экспорта** (Add to queue / Start queue / Clear queue), статус ffmpeg/ffprobe, оценка размера/времени вывода
+- **Звук при воспроизведении** видео в превью (ffmpeg PCM → SDL2 audio; следует Play/Pause/перемотке/Loop и диапазону In/Out; Options → Mute video audio)
+- Форматы экспорта проверяются E2E-тестом `video_export_e2e`
+- Экспорт без keyframes/дампов автоматически использует параллельный `--pipe-workers` (до 8 воркеров)
+- Превью в GUI обрабатывается асинхронно в worker-потоке с drop-frame (Options → Async GUI preview, по умолчанию включено; загрузка GL-текстур — в main-потоке)
 
-Экспорт из GUI, его прогресс и отмена пока реализованы только на Windows. На macOS используйте [пайп в Terminal](#macos): кнопка **Start export** в GUI не запускает экспорт.
+Экспорт из GUI, прогресс и отмена используют кроссплатформенный тройной пайп (`ffmpeg → img2spec --pipe → ffmpeg`) и работают на Windows, Linux и macOS. [Пайп в Terminal](#macos) остаётся для скриптов; ffmpeg и ffprobe должны быть в PATH (или рядом с исполняемым файлом).
 
 ### Ключевые кадры видео
 
@@ -64,6 +89,7 @@ PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассембл�
 - Маркеры на таймлайне (красные ромбы)
 - Навигация: `|< key`, `< key`, `> key`, `>| key`
 - Хранение: `<video>.keyframes.json` рядом с видеофайлом
+- **Окно Keyframes** (dockable): список ключей с кадром/числом модификаторов, переход по клику, Add/Update, Delete, Copy/Paste, Undo/Redo key, интерполяция Linear / Ease in-out, индикатор расхождения live-состояния с ключом
 
 ### CLI и режим пайпа
 
@@ -78,15 +104,22 @@ img2spec_video input.png workspace.isw -p output.png
 | `-i <файл>` | Сохранить ассемблер-include |
 | `-s <файл>` | Сохранить SCR |
 | `--pipe --width W --height H` | Чтение RAW RGB24 кадров из stdin и запись RGBA кадров в stdout |
+| `--pipe-workers N` | Параллельная обработка кадров `--pipe` (N изолированных контекстов, порядок сохраняется; с keyframes/дампами — последовательно) |
 | `--interpolate` | Включить интерполяцию ключевых кадров в режиме пайпа |
 | `--keys <файл>` | Загрузить ключевые кадры для переключения параметров |
 | `--dump-scr <каталог>` | Сохранить каждый обработанный кадр как raw-дамп устройства (`frame%06d.<расш>`) в `<каталог>` |
 | `--dump-png <каталог>` | Сохранить каждый обработанный кадр как PNG (`frame%06d.png`) в `<каталог>` |
+| `--preset <файл>` | Применить пресет JSON (снапшот Device + Stack) перед обработкой/экспортом |
+| `--batch <in-каталог> <out-каталог>` | Пакетная конвертация всех изображений папки (без GUI) |
+| `--batch-format <fmt>` | Формат batch: `png` (по умолчанию), `scr`, `h`, `inc` |
+| `--batch-recursive` | Рекурсивно обходить подкаталоги в `--batch` |
+| `--batch-stdin` | Читать JSON-строки `{"input":"...","output":"...","format":"png"}` со stdin |
+| `--version`, `--help` | Версия / краткая справка по флагам и выход (без GUI) |
 
 Расширение дампа зависит от устройства: ZX Spectrum / ZXHalfTile → `.scr`, ZX3x64 → `.3sc`
 (1 набор пикселов + 2 набора атрибутов, нестандарт), C64Hires → `.h64`, C64Multicolor → `.m64`.
 
-`-p` записывает PNG, а не видео. Флаги `--batch-stdin` и `--headless` не реализованы. Режим `--pipe` обрабатывает кадры без открытия GUI. Полный [пример для macOS](#macos) приведён ниже.
+`-p` записывает PNG, а не видео. Флаг `--headless` не реализован. Режимы `--pipe`, одиночный экспорт и `--batch` работают без открытия GUI. Полный [пример для macOS](#macos) приведён ниже.
 
 ### Пайп экспорта видео
 
@@ -113,8 +146,8 @@ ffmpeg (декодирование) -> img2spec_video --pipe (обработка
   (нумерация совпадает с кадрами `--keys`)
 - **Cleanup temporary files** удаляет 6 служебных файлов (`img2spec_export.isw`,
   `img2spec_export_keys.json`, `img2spec_export_progress.txt`, `img2spec_export_decode_progress.txt`,
-  `img2spec_export.bat`,
-  `img2spec_export_stderr.log`) **плюс** всё содержимое `temp/scr` и `temp/png`
+  `img2spec_export_stderr.log`; устаревший `img2spec_export.bat` от старых сборок
+  тоже удаляется, если присутствует) **плюс** всё содержимое `temp/scr` и `temp/png`
   (сами каталоги тоже удаляются); при выключенном Cleanup всё остаётся в `temp/`
 
 ---
@@ -165,7 +198,7 @@ ffmpeg -nostdin -f rawvideo -pix_fmt rgba \
 
 ### Visual Studio
 
-Открыть `img2spectrum.vcxproj`. Тулсет v120 (VS2013). Конфигурации Win32 и x64.
+Сгенерируйте решение через CMake (`cmake -S . -B build -A x64 -DSDL2_DIR="<sdl2>\cmake"`) и откройте `build/Img2Spec.sln` (VS2022, x64 Release). Старый `img2spectrum.vcxproj` (до CMake) не поддерживается — libdither требует C11.
 
 ---
 

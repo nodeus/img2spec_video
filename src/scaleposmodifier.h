@@ -7,6 +7,11 @@ public:
 	int mOnce;
 	unsigned int *mTemp;  // pre-allocated resample buffer (2.1)
 	int mTempSize;
+	// Resample cache keyed by source version + parameters.
+	bool mCacheValid;
+	unsigned long long mCacheSrcVer;
+	int mCacheW, mCacheH, mCacheSrcW, mCacheSrcH, mCacheX, mCacheY, mCacheHQ;
+	float mCacheScale;
 
 	virtual char *getname() { return "ScalePos"; }
 
@@ -44,6 +49,10 @@ public:
 		mOnce = 0;
 		mTemp = 0;
 		mTempSize = 0;
+		mCacheValid = false;
+		mCacheSrcVer = 0;
+		mCacheW = mCacheH = mCacheSrcW = mCacheSrcH = mCacheX = mCacheY = mCacheHQ = 0;
+		mCacheScale = 0.0f;
 	}
 
 	virtual ~ScalePosModifier()
@@ -58,7 +67,7 @@ public:
 
 		if (!mOnce)
 		{
-			ImGui::OpenNextNode(1);
+			ImGui::SetNextItemOpen(true, ImGuiCond_Once);
 			mOnce = 1;
 		}
 
@@ -87,6 +96,20 @@ public:
 	{
 		if (gDirtyPic && gSourceImageData)
 		{
+			// Fast path (P2): source already matches the device resolution and
+			// the modifier is a 1:1 copy (common video workflow where the
+			// decoder scales to device size). Skip stbir entirely.
+			if (mHQ && mScale == 1.0f && mX == 0 && mY == 0 &&
+				gSourceImageX == gDevice->mXRes && gSourceImageY == gDevice->mYRes)
+			{
+				int n = gDevice->mXRes * gDevice->mYRes;
+				memcpy(gBitmapOrig, gSourceImageData, (size_t)n * 4);
+				for (int k = 0; k < n; k++)
+					gBitmapOrig[k] |= 0xff000000;
+				update_texture(gTextureOrig, gBitmapOrig);
+				bitmap_to_float(gBitmapOrig);
+				return;
+			}
 			int i, j;
 			int h = (int)floor(gSourceImageY * mScale);
 			int w = (int)floor(gSourceImageX * mScale);
@@ -101,21 +124,35 @@ public:
 					mTempSize = h * w;
 				}
 				temp = mTemp;
-			if (mHQ)
+			bool cacheHit = mCacheValid && mTemp != 0 && mCacheSrcVer == gSourceVersion &&
+				mCacheW == w && mCacheH == h &&
+				mCacheSrcW == gSourceImageX && mCacheSrcH == gSourceImageY &&
+				mCacheX == mX && mCacheY == mY && mCacheHQ == (mHQ ? 1 : 0) &&
+				mCacheScale == mScale;
+			if (!cacheHit)
 			{
-				stbir_resize_uint8(
-					(unsigned char*)gSourceImageData, gSourceImageX, gSourceImageY, 0,
-					(unsigned char*)temp, w, h, 0, 4);
-			}
-			else
-			{
-				for (i = 0; i < h; i++)
+				if (mHQ && !(w == gSourceImageX && h == gSourceImageY))
 				{
-					for (j = 0; j < w; j++)
+					stbir_resize_uint8(
+						(unsigned char*)gSourceImageData, gSourceImageX, gSourceImageY, 0,
+						(unsigned char*)temp, w, h, 0, 4);
+				}
+				else
+				{
+					for (i = 0; i < h; i++)
 					{
-						temp[i * w + j] = gSourceImageData[(i * gSourceImageY / h) * gSourceImageX + (j * gSourceImageX / w)] | 0xff000000;
+						for (j = 0; j < w; j++)
+						{
+							temp[i * w + j] = gSourceImageData[(i * gSourceImageY / h) * gSourceImageX + (j * gSourceImageX / w)] | 0xff000000;
+						}
 					}
 				}
+				mCacheValid = true;
+				mCacheSrcVer = gSourceVersion;
+				mCacheW = w; mCacheH = h;
+				mCacheSrcW = gSourceImageX; mCacheSrcH = gSourceImageY;
+				mCacheX = mX; mCacheY = mY; mCacheHQ = mHQ ? 1 : 0;
+				mCacheScale = mScale;
 			}
 			} // if (h > 0 && w > 0)
 

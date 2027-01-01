@@ -1,5 +1,111 @@
 # Changelog
 
+## 5.9.6 — Attribute/Bitmap refresh and video audio playback
+
+### Fixes
+- **Attribute/Bitmap window**: async preview now snapshots the worker device's `filter()` outputs (ZX attributes/bitmaps, C64 attributes/bitmaps) and restores them into the main device on result application (`Device::snapshot_preview_state` / `restore_preview_state`), so the Attrib/bitmap view updates instead of staying black/stale.
+- **Regression test**: `preview_selftest` now also verifies the device attribute/bitmap state is restored and changes between frames.
+
+### Features
+- **Video preview audio**: ffmpeg PCM stream (s16le stereo at device rate) decoded on a worker thread, queued via SDL2 audio on the main thread; starts on Play, stops on Pause, restarts on seek and Loop, syncs with In/Out export range. Options → **Mute video audio** (`Config.gOptVideoMute`). Export audio is unchanged.
+
+### Docs
+- Version bump to 5.9.6; README/README_ru updated (audio playback, mute, Attrib/bitmap refresh); `docs/release-notes-5.9.6.md`.
+
+## 5.9.5 — Fix frozen video preview in async mode
+
+### Fixes
+- **Video scrubbing / playback preview**: the async preview worker never bumped its thread-local `gSourceVersion`, so `ScalePosModifier`'s resample cache kept serving the first frame and the preview stayed frozen on scrubbing and Play. The worker now invalidates per-frame caches on every new source frame.
+- **Attribute/bitmap caches**: async preview now increments `gImageEpoch` when a result is applied, so `attr_bitm()` caches (ZX/C64) refresh together with the main preview.
+- **Regression test**: new `preview_selftest` (`--preview-selftest`, CTest) verifies two different source frames processed through the async worker produce different output with ScalePos active (15 CTest tests total).
+
+### Docs
+- Version bump to 5.9.5 (CMake, `PACKAGE_VERSION`, resource, README/README_ru, AGENTS, plan, TODO), `docs/release-notes-5.9.5.md`, tests/README entry for `preview_selftest`.
+
+## 5.9.4 — Release packaging and CI fixes
+
+### Fixes
+- **Linux CPack install**: `install(FILES readme.md ...)` now matches the actual lowercase repository filename (fixes `cmake_install.cmake:62` "cannot find README.md" on case-sensitive filesystems)
+- **Linux `.deb`**: `make_deb.sh` now packs `readme.md`, `README_ru.md`, `CHANGELOG.md` into `/usr/share/doc/img2spec_video` (previously README was skipped on Linux)
+- **Windows CI / Release**: build all targets instead of only `img2spec_video`, so `frame_loader_test` exists before CTest runs (fixes CTest "Not Run" for `frame_loader`)
+- **Release workflow**: default `workflow_dispatch` fallback version updated to 5.9.4
+
+### Docs
+- Version bump to 5.9.4 across CMake, `PACKAGE_VERSION`, Windows resource, README/README_ru, AGENTS, plan, TODO; added `docs/release-notes-5.9.4.md`; `docs/m6-release.md` notes updated for the `.deb` contents and packaging fixes
+
+## 5.9.3 — Performance, custom palettes, previews and packaging
+
+### Performance
+- **Multithreaded `--pipe`**: `--pipe-workers N` (1..64) with isolated per-thread `ProcContext` (device/stack/buffers), ordered output, fallback to 1 worker for keyframes/dumps; test `pipe_workers`
+- **Parallel export**: video exports without keyframes/dumps automatically pass `--pipe-workers` (up to 8 workers)
+- **Async GUI preview**: worker thread with drop-frame by request generation; GL texture uploads only on the main thread (`gMainThreadId`); Options → Async GUI preview (default on), sync fallback during export
+- **ZX3x64 lookup**: exact cell candidate tables (16³ RGB grid, conservative triangle bound, identical tie-break); `zx3x64` 5.22 → 2.81 ms/frame (~1.9x) with identical hashes
+- **ScalePos**: resample cache keyed by `gSourceVersion` + parameters; `w==srcW && h==srcH` fast path
+
+### UI / product
+- **Palette editor** window: edit device palette colors (16 ZX/C64 or 192 ZX3x64), export/import palette JSON, reset defaults; palette version invalidates ZX/C64 precomputed tables, lookup caches and dither `CachedPalette`s
+- **Keyframe thumbnails** in the Keyframes list (async lazy `FrameLoader`, up to 64×48, one request in flight, GL upload in main thread)
+- **Tooltips**: MonoDither all family parameters, Export scale/extra params/loglevel, GIF settings
+- **Label audit**: RGB checkboxes shortened to R/G/B with tooltips, `Rst`, wider default panels
+
+### Refactoring / build
+- Extracted `core/recent_files.*`, `export_queue.h`, `history.h`, `autosave.h`; `ProcContext` for workers
+- MSVC Release build warning-free (`C4005/C4390/C4996/LNK4217/LNK4044`): `MODULE_API_EXPORTS` for C++ TUs, scoped `_CRT_SECURE_NO_WARNINGS`, MinGW-only `--whole-archive`, no empty controlled statements
+
+### Packaging / tests / docs
+- Linux `.deb` release artifact (`packaging/linux/make_deb.sh`, workflow step and sha256 asset; depends on `libsdl2-2.0-0`, `libgtk-3-0`, `libgl1`)
+- Automated platform baseline recording retained in `release.yml` (`commit-baselines` job)
+- New CTest `cli_info` (14 tests total); README/README_ru/TODO/AGENTS/docs updated; release notes `docs/release-notes-5.9.3.md`
+
+## 5.9.2 — Post-5.9.1 polish
+
+### Improvements
+- **Presets**: builtin starter presets with modifier stacks (`ZX Ordered Bayer 8x8`, `ZX Mono Riemersma`); applying a preset in video+keyframes mode updates the current keyframe instead of live history; MonoDither tooltips (Mask apply, Invert, linear gamma)
+- **Autosave**: video mode writes `<video>.autosave.isw` next to the video (Recover autosave checks it, falls back to the global `<config>/img2spec_autosave.isw`)
+- **Performance**: exact direct-mapped palette lookup cache in `rgb_to_speccy_pal` (ZX/ZX3x64); ScalePos skips stbir when `mScale == 1` and source matches device size (any offsets)
+- **UI smoke**: `--ui-smoke` opens all dockable panels; `--ui-smoke-frames` value no longer treated as a positional file
+- **Docs**: `docs/release-notes-5.9.1.md`, `baselines.yml` manual workflow (record linux/darwin baselines as artifacts), TODO/plan statuses updated
+
+## 5.9.1 — Post-release fixes & workflow polish
+
+### Fixes
+- **Keyframes sidecar** now saved next to the video (`<video>.keyframes.json`, reads legacy cwd path as fallback)
+- Built-in starter preset `WhatIsThis` string contained literal `VERSION` (invalid JSON) — fixed
+- Scale/Position no longer skips the source on the generated startup image (5.9.0 regression fix carried in this line)
+
+### Improvements
+- **`--batch-recursive`** preserves subfolder structure (creates subdirectories under out-dir) instead of flat `sub_` prefix
+- **File → Recent** (MRU, last 10 workspace/image/video paths, stored in `<config>/recent.txt`, Clear recent)
+- CLI **`--version`** and **`--help`** (no GUI/SDL); help lists all flags
+- MonoDither tooltips: family description + Mask apply (Modulate / Replace B/W)
+- Documentation: release notes 5.9.0/5.9.1, README/README_ru updates (CLI flags, recent files, sidecar), `AGENTS.md`, `plan.md`, `TODO.md`, `tests/README.md`, status notes in `docs/m0`–`docs/m6`
+
+## 5.9.0 — Foundation, performance, docking UI, CLI batch & release
+
+First fork release with M0–M6 + P0–P4 improvements. Version 5.9.0, package `img2spec_video-5.9.0-<platform>`.
+
+### Infrastructure / performance (M0–M3)
+- Black-box golden/CLI compatibility tests, benchmark scripts, CI matrix (Windows/Linux/macOS), CMake presets, platform/process/video/CLI modules; async video preview (FrameLoader), keyframe correctness and range-key shifting (M0–M2)
+- Deterministic NoiseModifier LCG; libdither flat palette cache, SSE2 palette search, Riemersma address cache, ordered/errordiff precomputation; MinMax/Edge fast paths; ~1.8–4.6x faster processing (M3, `docs/m3-performance.md`)
+- Video pipeline benchmark (`tests/benchmark_video.py`)
+
+### UI / product (M4–M5 + P1/P4)
+- ImGui upgraded to 1.93.2 docking branch (SDL2 + OpenGL2 backends); DockSpace layout with reset, dockable helper windows, rewritten Curve widget
+- Undo/Redo (snapshot-based, debounced), presets (file dialog + presets list in Modifiers panel with built-in starters, rename, overwrite/delete confirmation), autosave/recover, user config directory for presets/autosave/`imgui.ini`/crash log
+- Preview modes `All / Original / Modified / Result / A/B` (split Original/Result with draggable divider); cell inspector window and zoomed tooltips (ZX attrs); dither galleries with live thumbnails (ordered 43 / error diffusion 19 / mono 11)
+- Themes Classic/Dark/Light, UI scale 0.75–2.0x (HiDPI), status messages in menu bar, unsaved-changes prompt, Ctrl+O/S/E + video Space/arrows
+- Video: Loop over In–Out range, scrub frame skip (1–8), `loading...` indicator, last-frame processing time, In/Out jump buttons, export presets (MP4 x1/x4, MKV x2, GIF x2), export queue, rough output size/time estimate, ffmpeg/ffprobe status with Recheck
+- Keyframes: dockable Keyframes window (list with frame/modifier count, Add/Update, Delete, Copy/Paste), keyframe-table Undo/Redo, easing Linear/Ease in-out, live-vs-keyframe mismatch indicator
+- Zoomed views drawn via `DrawList::AddImage` grid; `attr_bitm()` cached by image epoch; ScalePos identity fast path
+- Scale/Position fix on the generated startup image; modifier Move up button; Add Modifiers button stretch fix; `gOptAutosave`, `gOptUiScale`, `gOptTheme`, `gOptScrubSkip`, `gOptKeyEase`, `gOptPreviewMode` in Config
+
+### Fixes / tooling
+- Deterministic seedable PRNG in libdither (grid/kallebach/varerrdiff/noise/jitter) + `MonoDither.mSeed`; test `dither_determinism`
+- Undo/Redo disabled for live stack while keyframes are loaded (keyframe-table undo/redo instead); `--ui-smoke` ID-conflict test; preset/cell/autosave selftests; `batch_cli`, `video_export_e2e`; 12 CTest suites
+- CLI: `--batch <in> <out>`, `--batch-format png|scr|h|inc`, `--batch-recursive`, `--batch-stdin` (JSON lines), `--preset <file>`
+- Release: CPack (ZIP Windows/macOS with SDL2.dll on Windows, TGZ Linux), Windows version resource, `release.yml` derives version from tag and uploads `.sha256`, `check_benchmark.py` CI gate
+- Docs: README/README_ru/AGENTS/plan/TODO/tests/README, `docs/m0`–`docs/m6`, release notes
+
 ## 5.9 — GIF Export Progress & ETA
 
 ### Bug Fixes

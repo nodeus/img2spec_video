@@ -1,7 +1,10 @@
+#include "dither_gallery.h"
+
 class ErrorDiffusionDitherModifier : public Modifier
 {
 public:
 	float mV;        // strength 0..2
+	bool mShowGallery;
 	int mModel;      // 0..18, LD_ERRDIFF (0..6 keep legacy order)
 	int mDirection;  // 0 L-R, 1 R-L, 2 bidir L-first, 3 bidir R-first
 	float mSigma;    // pre-jitter 0..1 (bridge extension: upstream color has no sigma)
@@ -12,10 +15,12 @@ public:
 	CachedPalette *mPal;
 	char mPalDev[64];
 	int mPalCount, mPalMode;
+	unsigned int mPalVersion;
 	ColorImage *mImg;
 	int *mOut;
 	float *mWork;
 	int mWorkN;
+	LDJitterCache mJitter;
 
 	virtual char *getname() { return "ErrorDiffusionDither"; }
 
@@ -56,6 +61,7 @@ public:
 		mV = 1;
 		mModel = 0;
 		mOnce = 0;
+		mShowGallery = false;
 		mDirection = 0;
 		mSigma = 0;
 		mCompare = 1; // sRGB
@@ -64,6 +70,7 @@ public:
 		mPalDev[0] = 0;
 		mPalCount = -1;
 		mPalMode = -1;
+		mPalVersion = 0xFFFFFFFFu;
 		mImg = 0;
 		mOut = 0;
 		mWork = 0;
@@ -85,7 +92,7 @@ public:
 
 		if (!mOnce)
 		{
-			ImGui::OpenNextNode(1);
+			ImGui::SetNextItemOpen(true, ImGuiCond_Once);
 			mOnce = 1;
 		}
 
@@ -98,7 +105,17 @@ public:
 			if (ImGui::Button("-##model")) { gDirty = 1; mModel = (mModel + LD_ERRDIFF_COUNT - 1) % LD_ERRDIFF_COUNT; } ImGui::SameLine();
 			if (ImGui::Button("+##model")) { gDirty = 1; mModel = (mModel + LD_ERRDIFF_COUNT + 1) % LD_ERRDIFF_COUNT; } ImGui::SameLine();
 			if (ImGui::Button("Reset##model     ")) { gDirty = 1; mModel = 0; } ImGui::SameLine();
+			if (ImGui::Button(mShowGallery ? "Hide gallery##model" : "Gallery##model")) mShowGallery = !mShowGallery;
 			ImGui::Text("Model");
+			if (mShowGallery)
+			{
+				int sel = mModel;
+				if (LD_PatternGallery(1, &sel, mCompare))
+				{
+					mModel = sel;
+					gDirty = 1;
+				}
+			}
 
 			if (ImGui::Combo("##Direction  ", &mDirection, "Left-right\0Right-left\0Bidirectional, left-right first\0Bidirectional, right-left first\0")) { gDirty = 1; } ImGui::SameLine();
 			if (ImGui::Button("-##Direction")) { gDirty = 1; mDirection = (mDirection + 4 - 1) % 4; } ImGui::SameLine();
@@ -109,7 +126,9 @@ public:
 			complexsliderfloat("Jitter (sigma)", &mSigma, 0, 1, 0, 0.001f);
 			complexsliderint("Jitter seed", &mSeed, 0, 9999, 0, 1);
 
-			if (ImGui::Combo("##Compare  ", &mCompare, LD_COMPARE_COMBO)) { gDirty = 1; } ImGui::SameLine();
+			if (ImGui::Combo("##Compare  ", &mCompare, LD_COMPARE_COMBO)) { gDirty = 1; }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Color distance metric:\nLuminance, sRGB, Linear, HSV, LAB76/94/2000, CCIR, Tetrapal");
+			ImGui::SameLine();
 			if (ImGui::Button("-##compare")) { gDirty = 1; mCompare = (mCompare + LD_COMPARE_COUNT - 1) % LD_COMPARE_COUNT; } ImGui::SameLine();
 			if (ImGui::Button("+##compare")) { gDirty = 1; mCompare = (mCompare + LD_COMPARE_COUNT + 1) % LD_COMPARE_COUNT; } ImGui::SameLine();
 			if (ImGui::Button("Reset##compare     ")) { gDirty = 1; mCompare = 1; } ImGui::SameLine();
@@ -138,11 +157,11 @@ public:
 		if (mModel < 0 || mModel >= LD_ERRDIFF_COUNT) mModel = 0;
 
 		memcpy(mWork, gBitmapProcFloat, sizeof(float) * n * 3);
-		LD_JitterFloat(mWork, n, mSigma, (unsigned int)mSeed);
+		LD_JitterFloat(mWork, n, mSigma, (unsigned int)mSeed, mJitter);
 		bool mirror = (mDirection == 1 || mDirection == 3);
 		bool serpentine = (mDirection >= 2);
-		LD_FillColorImage(mImg, mWork, w, mirror);
-		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, gDevice, mCompare);
+		LD_FillColorImage(mImg, mWork, w, mirror, true);
+		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, mPalVersion, gDevice, mCompare);
 
 		ErrorDiffusionMatrix *m = LD_ERRDIFF[mModel].fn();
 		error_diffusion_dither_color(mImg, m, mPal, serpentine, mOut);

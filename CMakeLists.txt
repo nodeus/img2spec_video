@@ -1,24 +1,55 @@
 cmake_minimum_required(VERSION 3.7)
-project(Img2Spec)
+project(Img2Spec VERSION 5.9.6 LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(SDL2 REQUIRED)
 find_package(OpenGL REQUIRED)
+find_package(Threads REQUIRED)
 include_directories(${SDL2_INCLUDE_DIRS})
-include_directories("src/imgui" "src/parson" "src/stb" "src/platform")
+# Note: "src/platform" is intentionally NOT an include directory. It contains
+# process.h, which would shadow the C runtime <process.h> pulled in by
+# <thread> on MSVC and break _beginthreadex. Platform headers are included
+# as "platform/...".
+include_directories("src" "src/imgui" "src/parson" "src/stb")
 
 set(SOURCES
         src/main.cpp
+        src/platform/platform.cpp
+        src/platform/platform.h
+        src/platform/process.cpp
+        src/platform/process.h
+        src/core/cli.cpp
+        src/core/cli.h
+        src/core/convert.cpp
+        src/core/convert.h
+        src/core/recent_files.cpp
+        src/core/recent_files.h
+        src/video/video_decode.cpp
+        src/video/video_decode.h
+        src/video/frame_loader.cpp
+        src/video/frame_loader.h
+        src/video/audio_player.cpp
+        src/video/audio_player.h
 
         src/imgui/imconfig.h
         src/imgui/imgui.cpp
         src/imgui/imgui.h
         src/imgui/imgui_draw.cpp
-        src/imgui/imgui_impl_sdl.cpp
-        src/imgui/imgui_impl_sdl.h
+        src/imgui/imgui_tables.cpp
+        src/imgui/imgui_widgets.cpp
+        src/imgui/imgui_impl_sdl2.cpp
+        src/imgui/imgui_impl_sdl2.h
+        src/imgui/imgui_impl_opengl2.cpp
+        src/imgui/imgui_impl_opengl2.h
         src/imgui/imgui_internal.h
-        src/imgui/imgui_user.inl
+        src/imgui/imstb_rectpack.h
+        src/imgui/imstb_textedit.h
+        src/imgui/imstb_truetype.h
+        src/imgui/imgui_user.cpp
+        src/imgui/imgui_user.h
 
         src/parson/parson.c
         src/parson/parson.h
@@ -27,6 +58,9 @@ set(SOURCES
         src/modifier.h
         src/imgui_utils.h
         src/videopipeline.h
+        src/export_queue.h
+        src/history.h
+        src/autosave.h
         src/keyframemanager.h
         src/exportmanager.h
 
@@ -49,6 +83,7 @@ set(SOURCES
         src/errordiffusiondithermodifier.h
         src/monodithermodifier.h
         src/dither_bridge.h
+        src/dither_gallery.h
         src/contrastmodifier.h
         src/superblackmodifier.h
         src/curvemodifier.h
@@ -94,6 +129,13 @@ set(LIBDITHER_SOURCES
 set(SOURCES ${SOURCES} ${LIBDITHER_SOURCES})
 
 if (WIN32)
+    enable_language(RC)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/win_version.rc.in"
+            "${CMAKE_CURRENT_BINARY_DIR}/win_version.rc" @ONLY)
+    set(SOURCES ${SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/win_version.rc")
+endif ()
+
+if (WIN32)
     set(SOURCES ${SOURCES}
             src/platform/win32.cpp
             src/platform/win32.h)
@@ -117,16 +159,29 @@ else ()
     endif ()
 endif ()
 
-add_definitions(-DIMGUI_INCLUDE_IMGUI_USER_INL)
-
 add_executable(img2spec_video WIN32 ${SOURCES})
+if (MSVC)
+    # MSVC only: keep main.cpp's own empty _CRT_SECURE_NO_WARNINGS (stb headers
+    # redefine it identically) while silencing C4996 in the other TUs.
+    set_source_files_properties(
+            ${LIBDITHER_SOURCES}
+            src/platform/platform.cpp
+            src/core/recent_files.cpp
+            src/video/video_decode.cpp
+            PROPERTIES COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+endif ()
+target_compile_definitions(img2spec_video PRIVATE
+        VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}"
+        PACKAGE_VERSION="${PROJECT_VERSION}")
 set_target_properties(img2spec_video PROPERTIES OUTPUT_NAME "img2spec_video")
 # See LIBDITHER_SOURCES above: vendored C code requires C11.
 set_target_properties(img2spec_video PROPERTIES C_STANDARD 11)
-if (WIN32)
+if (MINGW)
     target_link_libraries(img2spec_video -Wl,--whole-archive ${SDL2_MAIN_LIBRARY} -Wl,--no-whole-archive)
+elseif (WIN32)
+    target_link_libraries(img2spec_video ${SDL2_MAIN_LIBRARY})
 endif ()
-target_link_libraries(img2spec_video ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES})
+target_link_libraries(img2spec_video ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} Threads::Threads)
 
 if (WIN32)
     target_link_libraries(img2spec_video winmm imm32 version)
@@ -138,4 +193,102 @@ endif ()
 
 if (APPKIT)
     target_link_libraries(img2spec_video ${APPKIT})
+endif ()
+
+# Release packaging (M6): install binary (+ bundled SDL2 on Windows) and docs,
+# then CPack archives per platform: ZIP on Windows/macOS, TGZ on Linux.
+install(TARGETS img2spec_video
+        RUNTIME DESTINATION .
+        BUNDLE DESTINATION .)
+if (WIN32)
+    if (TARGET SDL2::SDL2)
+        install(FILES $<TARGET_FILE:SDL2::SDL2> DESTINATION .)
+    endif ()
+    install(FILES "${CMAKE_BINARY_DIR}/$<CONFIG>/SDL2.dll" DESTINATION . OPTIONAL)
+endif ()
+install(FILES readme.md README_ru.md CHANGELOG.md DESTINATION .)
+
+set(CPACK_PACKAGE_NAME "img2spec_video")
+set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
+set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
+set(CPACK_PACKAGE_VERSION_PATCH ${PROJECT_VERSION_PATCH})
+set(CPACK_PACKAGE_VENDOR "nodeus")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Image Spectrumizer / img2spec video fork")
+if (WIN32)
+    set(CPACK_GENERATOR "ZIP")
+elseif (APPLE)
+    set(CPACK_GENERATOR "ZIP")
+else ()
+    set(CPACK_GENERATOR "TGZ")
+endif ()
+include(CPack)
+
+# Black-box compatibility tests (M0). Requires Python 3, no third-party packages.
+include(CTest)
+if (BUILD_TESTING)
+    add_test(NAME history_selftest
+            COMMAND $<TARGET_FILE:img2spec_video> --history-selftest)
+    add_test(NAME preset_selftest
+            COMMAND $<TARGET_FILE:img2spec_video> --preset-selftest)
+    add_test(NAME cell_selftest
+            COMMAND $<TARGET_FILE:img2spec_video> --cell-selftest)
+    add_test(NAME autosave_selftest
+            COMMAND $<TARGET_FILE:img2spec_video> --autosave-selftest)
+    add_test(NAME preview_selftest
+            COMMAND $<TARGET_FILE:img2spec_video> --preview-selftest)
+    set_tests_properties(history_selftest preset_selftest cell_selftest autosave_selftest preview_selftest PROPERTIES TIMEOUT 60)
+    if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.12")
+        find_package(Python3 COMPONENTS Interpreter)
+        set(TEST_PYTHON "${Python3_EXECUTABLE}")
+    else ()
+        find_package(PythonInterp 3)
+        set(TEST_PYTHON "${PYTHON_EXECUTABLE}")
+    endif ()
+    if (TEST_PYTHON)
+        add_test(NAME golden_pipe
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_golden.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME cli_export
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME keyframes_semantics
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_keyframes.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME dither_determinism
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dither_determinism.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME ui_smoke
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ui_smoke.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME batch_cli
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_batch.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME pipe_workers
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pipe_workers.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME cli_info
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_info.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        add_test(NAME video_export_e2e
+                COMMAND "${TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_video_export.py"
+                        --exe "$<TARGET_FILE:img2spec_video>")
+        set_tests_properties(ui_smoke PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+        set_tests_properties(video_export_e2e PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+        set_tests_properties(golden_pipe cli_export keyframes_semantics dither_determinism batch_cli pipe_workers cli_info PROPERTIES TIMEOUT 300)
+
+        # FrameLoader unit test (uses ffmpeg if available; skip code 77 otherwise)
+        add_executable(frame_loader_test
+                tests/test_frame_loader.cpp
+                src/video/frame_loader.cpp
+                src/video/video_decode.cpp
+                src/platform/process.cpp
+                src/platform/platform.cpp)
+        target_include_directories(frame_loader_test PRIVATE src)
+        target_link_libraries(frame_loader_test Threads::Threads)
+        add_test(NAME frame_loader
+                COMMAND frame_loader_test "${CMAKE_CURRENT_BINARY_DIR}/frame_loader_test_input.avi")
+        set_tests_properties(frame_loader PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+    else ()
+        message(WARNING "Python 3 interpreter not found; CTest compatibility tests are disabled")
+    endif ()
 endif ()

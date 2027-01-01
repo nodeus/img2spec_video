@@ -1,6 +1,9 @@
-// keyframemanager.h — video keyframes: snapshots, sidecar, interpolation (Phase 3 lite).
+// keyframemanager.h — video keyframes: snapshots, sidecar, interpolation.
 // Textually included into main.cpp; uses video globals, gDirty flags,
 // the modifier stack, serialize/deserialize_snapshot_*() from main.cpp.
+//
+// Invariant: gKeyframes[0..gKeyframeCount-1] is always sorted by frame and
+// contains at most one key per frame. All lookups use binary search.
 #pragma once
 
 // Video keyframes: per-frame full snapshots (Device + Stack)
@@ -17,11 +20,21 @@ bool gKeyframeSuspendCapture = false;  // suppress auto-capture during apply/loa
 int gLastAppliedKeyframeIdx = -1;  // index of last applied key (for change detection)
 JSON_Value *gKeyframeClipboard = NULL;  // clipboard for copy/paste key params
 bool gOptInterpolateKeys = false;  // interpolate modifier parameters between keyframes
+static int gLastInterpFrame = -1;  // frame cached by interpolated apply
 
 // --- Video keyframes ---
 
-// Build sidecar path: <video_filename>.keyframes.json
+// Build sidecar path: <video_filename>.keyframes.json next to the video file.
 static void keyframe_sidecar_path(char *out, int outSize)
+{
+	if (gVideoFilename[0])
+		_snprintf(out, outSize, "%s.keyframes.json", gVideoFilename);
+	else
+		_snprintf(out, outSize, "%s" PATH_SEP "video.keyframes.json", gStartupCwd);
+}
+
+// Legacy sidecar location (basename in startup cwd) kept as read fallback.
+static void keyframe_sidecar_legacy_path(char *out, int outSize)
 {
 	const char *base = strrchr(gVideoFilename, '\\');
 	if (!base) base = strrchr(gVideoFilename, '/');
@@ -29,35 +42,145 @@ static void keyframe_sidecar_path(char *out, int outSize)
 	_snprintf(out, outSize, "%s" PATH_SEP "%s.keyframes.json", gStartupCwd, base);
 }
 
-// Find effective keyframe index for a given frame (max frame <= target)
-// Returns -1 if no key applies (use base state)
-static int keyframe_find_effective(int frame)
+// Drop cached apply state after any mutation of the keyframe table.
+static void keyframe_invalidate_caches()
 {
-	int best = -1;
-	for (int i = 0; i < gKeyframeCount; i++)
-	{
-		if (gKeyframes[i].frame <= frame)
-		{
-			if (best < 0 || gKeyframes[i].frame > gKeyframes[best].frame)
-				best = i;
-		}
-	}
-	return best;
+	gLastAppliedKeyframeIdx = -1;
+	gLastInterpFrame = -1;
 }
 
-// Find the first keyframe with frame > targetFrame, returns -1 if none
+// First index with frame >= target (or count if none).
+static int keyframe_lower_bound(int frame)
+{
+	int lo = 0, hi = gKeyframeCount;
+	while (lo < hi)
+	{
+		int mid = lo + (hi - lo) / 2;
+		if (gKeyframes[mid].frame < frame)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	return lo;
+}
+
+// Exact key index or -1.
+static int keyframe_find_exact(int frame)
+{
+	int idx = keyframe_lower_bound(frame);
+	if (idx < gKeyframeCount && gKeyframes[idx].frame == frame)
+		return idx;
+	return -1;
+}
+
+// Find effective keyframe index for a given frame (max frame <= target).
+// Returns -1 if no key applies (use base state).
+static int keyframe_find_effective(int frame)
+{
+	int lo = 0, hi = gKeyframeCount;
+	while (lo < hi)
+	{
+		int mid = lo + (hi - lo) / 2;
+		if (gKeyframes[mid].frame <= frame)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	return lo - 1;
+}
+
+// Find the first keyframe with frame > targetFrame, returns -1 if none.
 static int keyframe_find_next(int targetFrame)
 {
-	int best = -1;
-	for (int i = 0; i < gKeyframeCount; i++)
+	int idx = keyframe_lower_bound(targetFrame + 1);
+	return (idx < gKeyframeCount) ? idx : -1;
+}
+
+// Restore the sorted, unique invariant after appending/loading entries.
+// Duplicate frames keep the later entry (as if the key was re-recorded).
+static void keyframe_sort_and_dedupe()
+{
+	for (int i = 1; i < gKeyframeCount; i++)
 	{
-		if (gKeyframes[i].frame > targetFrame)
+		VideoKeyframe cur = gKeyframes[i];
+		int j = i - 1;
+		while (j >= 0 && gKeyframes[j].frame > cur.frame)
 		{
-			if (best < 0 || gKeyframes[i].frame < gKeyframes[best].frame)
-				best = i;
+			gKeyframes[j + 1] = gKeyframes[j];
+			j--;
 		}
+		gKeyframes[j + 1] = cur;
 	}
-	return best;
+	if (gKeyframeCount > 1)
+	{
+		int out = 0;
+		for (int i = 0; i < gKeyframeCount; i++)
+		{
+			if (out > 0 && gKeyframes[out - 1].frame == gKeyframes[i].frame)
+			{
+				if (gKeyframes[out - 1].snapshot)
+					json_value_free(gKeyframes[out - 1].snapshot);
+				gKeyframes[out - 1] = gKeyframes[i];
+			}
+			else
+			{
+				if (out != i)
+					gKeyframes[out] = gKeyframes[i];
+				out++;
+			}
+		}
+		gKeyframeCount = out;
+	}
+	keyframe_invalidate_caches();
+}
+
+// Copy all fields of a keyframe file entry (except "frame") into a new
+// snapshot object.
+static JSON_Value* keyframe_snapshot_from_entry(JSON_Object *entry)
+{
+	JSON_Value *snap = json_value_init_object();
+	JSON_Object *snapRoot = json_value_get_object(snap);
+	size_t fieldCount = json_object_get_count(entry);
+	for (size_t j = 0; j < fieldCount; j++)
+	{
+		const char *key = json_object_get_name(entry, j);
+		JSON_Value *val = json_object_get_value(entry, key);
+		if (strcmp(key, "frame") == 0) continue;
+		json_object_set_value(snapRoot, key, json_value_deep_copy(val));
+	}
+	return snap;
+}
+
+// Append all keys from an already parsed root object ("Keys" array).
+static void keyframe_append_from_root(JSON_Object *root)
+{
+	JSON_Array *keysArr = json_object_get_array(root, "Keys");
+	if (!keysArr) return;
+	int count = (int)json_array_get_count(keysArr);
+	for (int i = 0; i < count && gKeyframeCount < KEYFRAME_MAX; i++)
+	{
+		JSON_Object *entry = json_array_get_object(keysArr, i);
+		if (!entry) continue;
+		int frame = (int)json_object_dotget_number(entry, "frame");
+		gKeyframes[gKeyframeCount].frame = frame;
+		gKeyframes[gKeyframeCount].snapshot = keyframe_snapshot_from_entry(entry);
+		gKeyframeCount++;
+	}
+}
+
+// Load keys for --keys/export (no sidecar video validation). Appends to the
+// current table, restores sorted order, and returns the total key count.
+static int keyframe_load_keys_file(const char *path)
+{
+	if (!path || !path[0]) return gKeyframeCount;
+	JSON_Value *root_value = json_parse_file(path);
+	if (!root_value) return gKeyframeCount;
+	JSON_Object *root = json_value_get_object(root_value);
+	if (root)
+		keyframe_append_from_root(root);
+	json_value_free(root_value);
+	keyframe_sort_and_dedupe();
+	return gKeyframeCount;
 }
 
 // Recursively interpolate numeric values between two JSON objects
@@ -101,38 +224,59 @@ static JSON_Value* keyframe_build_interpolated(int frame)
 
 	double t = (double)(frame - gKeyframes[prevIdx].frame) /
 		(double)(gKeyframes[nextIdx].frame - gKeyframes[prevIdx].frame);
+	if (gOptKeyEase == 1)
+		t = t * t * (3.0 - 2.0 * t);  // smoothstep ease-in-out
 
 	JSON_Object *rootA = json_value_get_object(gKeyframes[prevIdx].snapshot);
 	JSON_Object *rootB = json_value_get_object(gKeyframes[nextIdx].snapshot);
+	if (!rootA || !rootB) return NULL;
 
 	// Different devices — cannot interpolate, fall back to step
 	int devA = (int)json_object_dotget_number(rootA, "Config.gDeviceId");
 	int devB = (int)json_object_dotget_number(rootB, "Config.gDeviceId");
 	if (devA != devB) return NULL;
 
+	// Full stack compatibility check: a partial interpolation would silently
+	// mix parameters of two different modifier pipelines, so fall back to
+	// step when item counts or modifier types differ.
+	int itemsA = 0, itemsB = 0;
+	char path[256];
+	while (itemsA < 32)
+	{
+		sprintf(path, "Stack.Item[%d]", itemsA);
+		if (!json_object_dotget_object(rootA, path)) break;
+		itemsA++;
+	}
+	while (itemsB < 32)
+	{
+		sprintf(path, "Stack.Item[%d]", itemsB);
+		if (!json_object_dotget_object(rootB, path)) break;
+		itemsB++;
+	}
+	if (itemsA != itemsB) return NULL;
+	for (int n = 0; n < itemsA; n++)
+	{
+		sprintf(path, "Stack.Item[%d]", n);
+		JSON_Object *itemA = json_object_dotget_object(rootA, path);
+		JSON_Object *itemB = json_object_dotget_object(rootB, path);
+		int typeA = (int)json_object_get_number(itemA, "Type");
+		int typeB = (int)json_object_get_number(itemB, "Type");
+		if (typeA != typeB) return NULL;
+	}
+
 	// Deep copy earlier keyframe as base
 	JSON_Value *result = json_value_deep_copy(gKeyframes[prevIdx].snapshot);
 	JSON_Object *root = json_value_get_object(result);
 
 	// Interpolate modifier stack parameters
-	for (int n = 0; n < 32; n++)
+	for (int n = 0; n < itemsA; n++)
 	{
-		char path[256];
 		sprintf(path, "Stack.Item[%d]", n);
-
 		JSON_Object *itemA = json_object_dotget_object(rootA, path);
-		if (!itemA) break;  // no more modifiers in earlier keyframe
 		JSON_Object *itemB = json_object_dotget_object(rootB, path);
-		if (!itemB) break;  // modifier doesn't exist in later keyframe — stop
-
-		// Modifier types must match
-		int typeA = (int)json_object_get_number(itemA, "Type");
-		int typeB = (int)json_object_get_number(itemB, "Type");
-		if (typeA != typeB) break;
-
 		JSON_Object *itemDst = json_object_dotget_object(root, path);
+		if (!itemDst) continue;
 
-		// Iterate numeric fields of this modifier, skip non-interpolatable ones
 		size_t fieldCount = json_object_get_count(itemA);
 		for (size_t i = 0; i < fieldCount; i++)
 		{
@@ -157,9 +301,6 @@ static JSON_Value* keyframe_build_interpolated(int frame)
 
 	return result;
 }
-
-// Cache for interpolated keyframe (avoid re-apply on same frame)
-static int gLastInterpFrame = -1;
 
 // Apply effective keyframe's snapshot to live state (Device + Stack)
 static void keyframe_apply(int frame)
@@ -212,6 +353,128 @@ static void keyframe_mark_sidecar_dirty()
 	gKeyframesSidecarLastChange = SDL_GetTicks();
 }
 
+// --- Keyframe undo/redo (P1): snapshots of the keyframe table ---
+struct KeyframeHistState {
+	std::vector<int> frames;
+	std::vector<JSON_Value*> snaps;
+};
+static std::vector<KeyframeHistState> gKfUndoStack;
+static std::vector<KeyframeHistState> gKfRedoStack;
+
+static KeyframeHistState keyframe_capture_state()
+{
+	KeyframeHistState h;
+	h.frames.reserve((size_t)gKeyframeCount);
+	h.snaps.reserve((size_t)gKeyframeCount);
+	for (int i = 0; i < gKeyframeCount; i++)
+	{
+		h.frames.push_back(gKeyframes[i].frame);
+		h.snaps.push_back(gKeyframes[i].snapshot ? json_value_deep_copy(gKeyframes[i].snapshot) : NULL);
+	}
+	return h;
+}
+
+static void keyframe_free_state(KeyframeHistState& h)
+{
+	for (size_t i = 0; i < h.snaps.size(); i++)
+		if (h.snaps[i]) json_value_free(h.snaps[i]);
+	h.snaps.clear();
+	h.frames.clear();
+}
+
+static void keyframe_clear_history()
+{
+	for (size_t i = 0; i < gKfUndoStack.size(); i++) keyframe_free_state(gKfUndoStack[i]);
+	for (size_t i = 0; i < gKfRedoStack.size(); i++) keyframe_free_state(gKfRedoStack[i]);
+	gKfUndoStack.clear();
+	gKfRedoStack.clear();
+}
+
+static void keyframe_push_undo()
+{
+	gKfUndoStack.push_back(keyframe_capture_state());
+	if (gKfUndoStack.size() > 32)
+	{
+		keyframe_free_state(gKfUndoStack.front());
+		gKfUndoStack.erase(gKfUndoStack.begin());
+	}
+	for (size_t i = 0; i < gKfRedoStack.size(); i++) keyframe_free_state(gKfRedoStack[i]);
+	gKfRedoStack.clear();
+}
+
+static void keyframe_restore_state(const KeyframeHistState& h)
+{
+	for (int i = 0; i < gKeyframeCount; i++)
+	{
+		if (gKeyframes[i].snapshot) json_value_free(gKeyframes[i].snapshot);
+		gKeyframes[i].snapshot = 0;
+	}
+	gKeyframeCount = 0;
+	for (size_t i = 0; i < h.frames.size() && gKeyframeCount < KEYFRAME_MAX; i++)
+	{
+		gKeyframes[gKeyframeCount].frame = h.frames[i];
+		gKeyframes[gKeyframeCount].snapshot = h.snaps[i] ? json_value_deep_copy(h.snaps[i]) : NULL;
+		gKeyframeCount++;
+	}
+	gKeyframesLoaded = true;
+	keyframe_invalidate_caches();
+	keyframe_mark_sidecar_dirty();
+	gKeyframeSuspendCapture = true;
+	keyframe_apply(gVideoCurrentFrame);
+}
+
+static bool keyframe_can_undo() { return !gKfUndoStack.empty(); }
+static bool keyframe_can_redo() { return !gKfRedoStack.empty(); }
+
+static void keyframe_undo()
+{
+	if (gKfUndoStack.empty()) return;
+	KeyframeHistState prev = gKfUndoStack.back();
+	gKfUndoStack.pop_back();
+	gKfRedoStack.push_back(keyframe_capture_state());
+	keyframe_restore_state(prev);
+	keyframe_free_state(prev);
+}
+
+static void keyframe_redo()
+{
+	if (gKfRedoStack.empty()) return;
+	KeyframeHistState next = gKfRedoStack.back();
+	gKfRedoStack.pop_back();
+	gKfUndoStack.push_back(keyframe_capture_state());
+	keyframe_restore_state(next);
+	keyframe_free_state(next);
+}
+
+// Insert/replace a snapshot at exact frame, keeping the table sorted.
+static void keyframe_set_snapshot(int frame, JSON_Value *snapshot)
+{
+	keyframe_push_undo();
+	int idx = keyframe_find_exact(frame);
+	if (idx >= 0)
+	{
+		if (gKeyframes[idx].snapshot)
+			json_value_free(gKeyframes[idx].snapshot);
+		gKeyframes[idx].snapshot = snapshot;
+	}
+	else
+	{
+		if (gKeyframeCount >= KEYFRAME_MAX)
+		{
+			if (snapshot) json_value_free(snapshot);
+			return;
+		}
+		int pos = keyframe_lower_bound(frame);
+		for (int i = gKeyframeCount; i > pos; i--)
+			gKeyframes[i] = gKeyframes[i - 1];
+		gKeyframes[pos].frame = frame;
+		gKeyframes[pos].snapshot = snapshot;
+		gKeyframeCount++;
+	}
+	keyframe_invalidate_caches();
+	keyframe_mark_sidecar_dirty();
+}
+
 // Create or update a keyframe at exact frame from current live state
 static void keyframe_upsert(int frame)
 {
@@ -219,49 +482,25 @@ static void keyframe_upsert(int frame)
 	if (!gKeyframesLoaded)
 		gKeyframesLoaded = true;
 
-	// Find existing key at this exact frame
-	for (int i = 0; i < gKeyframeCount; i++)
-	{
-		if (gKeyframes[i].frame == frame)
-		{
-			// Update existing
-			if (gKeyframes[i].snapshot)
-				json_value_free(gKeyframes[i].snapshot);
-			build_applystack();
-			gKeyframes[i].snapshot = json_value_init_object();
-			serialize_snapshot_to_json(json_value_get_object(gKeyframes[i].snapshot));
-			keyframe_mark_sidecar_dirty();
-			return;
-		}
-	}
-	// Insert new
-	if (gKeyframeCount >= KEYFRAME_MAX) return;
 	build_applystack();
-	gKeyframes[gKeyframeCount].frame = frame;
-	gKeyframes[gKeyframeCount].snapshot = json_value_init_object();
-	serialize_snapshot_to_json(json_value_get_object(gKeyframes[gKeyframeCount].snapshot));
-	gKeyframeCount++;
-	keyframe_mark_sidecar_dirty();
+	JSON_Value *snap = json_value_init_object();
+	serialize_snapshot_to_json(json_value_get_object(snap));
+	keyframe_set_snapshot(frame, snap);
 }
 
 // Delete keyframe at exact frame
 static void keyframe_delete(int frame)
 {
-	for (int i = 0; i < gKeyframeCount; i++)
-	{
-		if (gKeyframes[i].frame == frame)
-		{
-			if (gKeyframes[i].snapshot)
-				json_value_free(gKeyframes[i].snapshot);
-			// Shift remaining
-			for (int j = i; j < gKeyframeCount - 1; j++)
-				gKeyframes[j] = gKeyframes[j + 1];
-			gKeyframeCount--;
-			gLastAppliedKeyframeIdx = -1;  // force re-evaluate
-			keyframe_mark_sidecar_dirty();
-			return;
-		}
-	}
+	int idx = keyframe_find_exact(frame);
+	if (idx < 0) return;
+	keyframe_push_undo();
+	if (gKeyframes[idx].snapshot)
+		json_value_free(gKeyframes[idx].snapshot);
+	for (int j = idx; j < gKeyframeCount - 1; j++)
+		gKeyframes[j] = gKeyframes[j + 1];
+	gKeyframeCount--;
+	keyframe_invalidate_caches();
+	keyframe_mark_sidecar_dirty();
 }
 
 // Save all keyframes to sidecar JSON
@@ -330,12 +569,18 @@ static void keyframe_load_sidecar()
 {
 	gKeyframeCount = 0;
 	gKeyframesLoaded = false;
-	gLastAppliedKeyframeIdx = -1;
+	keyframe_invalidate_caches();
 
 	char path[MAX_PATH];
 	keyframe_sidecar_path(path, sizeof(path));
 
 	JSON_Value *root_value = json_parse_file(path);
+	if (!root_value)
+	{
+		// Fallback: older versions stored the sidecar in the startup cwd.
+		keyframe_sidecar_legacy_path(path, sizeof(path));
+		root_value = json_parse_file(path);
+	}
 	if (!root_value) return;  // no sidecar — fine
 
 	JSON_Object *root = json_value_get_object(root_value);
@@ -350,48 +595,9 @@ static void keyframe_load_sidecar()
 	}
 
 	gKeyframesLoaded = true;
-
-	// Load keys
-	JSON_Array *keysArr = json_object_get_array(root, "Keys");
-	if (keysArr)
-	{
-		int count = json_array_get_count(keysArr);
-		for (int i = 0; i < count && gKeyframeCount < KEYFRAME_MAX; i++)
-		{
-			JSON_Object *entry = json_array_get_object(keysArr, i);
-			int frame = (int)json_object_dotget_number(entry, "frame");
-
-			// Reconstruct full snapshot from nested fields
-			// Build a temporary JSON value with Device + Stack
-			JSON_Value *snap = json_value_init_object();
-			JSON_Object *snapRoot = json_value_get_object(snap);
-
-			// Copy Device.Name
-			const char *devName = json_object_dotget_string(entry, "Device.Name");
-			if (devName)
-				json_object_dotset_string(snapRoot, "Device.Name", devName);
-
-			// Copy all Device.* fields
-			// Copy all Stack.Item[N] fields
-			// This requires iterating the entry's keys — parson supports this
-			// via json_object_get_count / json_object_get_name
-
-			// Copy entire entry content to snapRoot
-			size_t count2 = json_object_get_count(entry);
-			for (size_t j = 0; j < count2; j++)
-			{
-				const char *key = json_object_get_name(entry, j);
-				JSON_Value *val = json_object_get_value(entry, key);
-				// Skip "frame" — already handled
-				if (strcmp(key, "frame") == 0) continue;
-				json_object_set_value(snapRoot, key, json_value_deep_copy(val));
-			}
-
-			gKeyframes[gKeyframeCount].frame = frame;
-			gKeyframes[gKeyframeCount].snapshot = snap;
-			gKeyframeCount++;
-		}
-	}
+	if (root)
+		keyframe_append_from_root(root);
+	keyframe_sort_and_dedupe();
 
 	fprintf(stderr, "DIAG: keyframe_load_sidecar() loaded %d keyframes from '%s'\n", gKeyframeCount, path);
 	json_value_free(root_value);
@@ -408,7 +614,8 @@ static void keyframe_clear()
 	}
 	gKeyframeCount = 0;
 	gKeyframesLoaded = false;
-	gLastAppliedKeyframeIdx = -1;
+	keyframe_invalidate_caches();
+	keyframe_clear_history();
 	if (gKeyframeClipboard) { json_value_free(gKeyframeClipboard); gKeyframeClipboard = NULL; }
 }
 
