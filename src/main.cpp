@@ -169,6 +169,7 @@ int gOptScrubSkip = 1;   // video scrub refresh every N-th frame (1 = every fram
 int gOptTheme = 0;       // 0 Classic, 1 Dark, 2 Light
 float gOptUiScale = 1.0f; // UI + font scale for HiDPI (0.75 .. 2.0)
 int gOptKeyEase = 0;     // 0 linear, 1 smoothstep ease-in-out
+bool gOptKeyAutoCapture = true; // auto-create/update keyframe on modifier changes
 bool gWindowKeyframes = false;
 bool gWindowPalette = false;
 float gLastProcessMs = 0.0f;
@@ -666,6 +667,7 @@ void loadworkspace(char *aFilename = nullptr)
 				READCONFIG(gOptAsyncPreview);
 				READCONFIG(gOptVideoMute);
 				READCONFIG(gOptKeyEase);
+				READCONFIG(gOptKeyAutoCapture);
 				READCONFIG(gOptImagesDocked);
 				READCONFIG(gOptTrackFile);
 				READCONFIG(gOptTopmost);
@@ -732,6 +734,7 @@ bool saveworkspace_to(const char *FileName)
 		WRITECONFIG(gOptAsyncPreview);
 		WRITECONFIG(gOptVideoMute);
 	WRITECONFIG(gOptKeyEase);
+	WRITECONFIG(gOptKeyAutoCapture);
 	WRITECONFIG(gOptImagesDocked);
 	WRITECONFIG(gOptTrackFile);
 	WRITECONFIG(gOptTopmost);
@@ -885,7 +888,10 @@ static bool loadpreset_file(const char *FileName)
 		gDirty = 1;
 		gDirtyPic = 1;
 		if (gVideoMode && gKeyframesLoaded)
-			keyframe_upsert(gVideoCurrentFrame); // preset applies to current keyframe
+		{
+			if (gOptKeyAutoCapture)
+				keyframe_upsert(gVideoCurrentFrame); // preset applies to current keyframe
+		}
 		else
 			history_note_change();
 		fprintf(stderr, "DIAG: loadpreset() loaded '%s'\n", FileName);
@@ -1518,6 +1524,7 @@ int main(int aParamc, char**aParams)
 			RGBModifier *rgb = new RGBModifier;
 			rgb->mR = 0.33f;
 			addModifier(rgb);
+			gOptKeyAutoCapture = false; // verify Config persistence of the option
 			std::string path = platform::path_join(
 				gUserConfigDir[0] ? gUserConfigDir : gStartupCwd, "_selftest_autosave.isw");
 			if (!saveworkspace_to(path.c_str()))
@@ -1534,6 +1541,11 @@ int main(int aParamc, char**aParams)
 			if (!r || fabs(r->mR - 0.33f) > 1e-4f)
 			{
 				fprintf(stderr, "FAIL autosave: restored state mismatch\n");
+				return 1;
+			}
+			if (gOptKeyAutoCapture)
+			{
+				fprintf(stderr, "FAIL autosave: gOptKeyAutoCapture config not restored\n");
 				return 1;
 			}
 			fprintf(stderr, "PASS autosave: workspace save/load roundtrip ok\n");
@@ -2345,7 +2357,7 @@ int main(int aParamc, char**aParams)
 		modifiers_panel_ui();
 
 		// Auto-capture: if modifier UI changed gDirty from 0->1 in video mode
-		if (gVideoMode && gKeyframesLoaded && !gKeyframeSuspendCapture
+		if (gOptKeyAutoCapture && gVideoMode && gKeyframesLoaded && !gKeyframeSuspendCapture
 			&& gDirty == 1 && gDirtyPreUI == 0)
 		{
 			keyframe_upsert(gVideoCurrentFrame);
