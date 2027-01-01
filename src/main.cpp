@@ -89,6 +89,9 @@ Still, if you find it useful, great!
 // Custom palette (P4): incremented on any palette edit so lookup caches and
 // precomputed palette tables are rebuilt.
 unsigned int gPaletteVersion = 0;
+// Main (GUI/OpenGL) thread id: worker threads must not touch GL textures.
+static std::thread::id gMainThreadId;
+int gOptAsyncPreview = 1; // async GUI preview worker (Options)
 
 // ---------- Per-thread processing context (P2 refactor) ----------
 // All state touched while processing a frame lives here. The main thread uses
@@ -354,8 +357,8 @@ enum MODIFIERS
 void update_texture(GLuint aTexture, unsigned int *aBitmap)
 {
 	// One-shot CLI and pipe mode do not create an OpenGL context; texture
-	// uploads are a GUI-only concern.
-	if (!gGlTextureReady)
+	// uploads are a GUI-only concern. Worker threads must never call GL.
+	if (!gGlTextureReady || std::this_thread::get_id() != gMainThreadId)
 		return;
 	glBindTexture(GL_TEXTURE_2D, aTexture);
 	//glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLvoid*)aBitmap);
@@ -873,6 +876,7 @@ void loadworkspace(char *aFilename = nullptr)
 				READCONFIG(gOptAutosave);
 				READCONFIG(gWindowKeyframes);
 				READCONFIG(gWindowPalette);
+				READCONFIG(gOptAsyncPreview);
 				READCONFIG(gOptKeyEase);
 				READCONFIG(gOptImagesDocked);
 				READCONFIG(gOptTrackFile);
@@ -936,6 +940,7 @@ bool saveworkspace_to(const char *FileName)
 		WRITECONFIG(gOptAutosave);
 		WRITECONFIG(gWindowKeyframes);
 		WRITECONFIG(gWindowPalette);
+		WRITECONFIG(gOptAsyncPreview);
 	WRITECONFIG(gOptKeyEase);
 	WRITECONFIG(gOptImagesDocked);
 	WRITECONFIG(gOptTrackFile);
@@ -1976,6 +1981,181 @@ static void palette_import_json()
 	}
 }
 
+// ---------- Asynchronous GUI preview (P2) ----------
+struct PreviewAsyncState
+{
+	std::mutex m;
+	std::condition_variable cv;
+	std::thread th;
+	bool started = false;
+	bool stop = false;
+	bool hasPending = false;
+	unsigned int pendingGen = 0;
+	std::string pendingSnapshot;
+	std::vector<unsigned int> pendingSrc;
+	int psw = 0, psh = 0;
+	bool hasResult = false;
+	unsigned int resultGen = 0;
+	int rw = 0, rh = 0;
+	std::vector<unsigned int> rOrig, rProc, rSpec;
+	unsigned int nextGen = 0;
+};
+static PreviewAsyncState gPreviewAsync;
+
+static void preview_async_thread()
+{
+	ProcContext *ctx = new ProcContext();
+	gProcCtx = ctx;
+	unsigned int *srcBuf = 0;
+	int srcCap = 0;
+	std::string workerSnapshot;
+	for (;;)
+	{
+		std::string snap;
+		std::vector<unsigned int> src;
+		int sw = 0, sh = 0;
+		unsigned int gen = 0;
+		{
+			std::unique_lock<std::mutex> lk(gPreviewAsync.m);
+			gPreviewAsync.cv.wait(lk, [&] { return gPreviewAsync.stop || gPreviewAsync.hasPending; });
+			if (gPreviewAsync.stop && !gPreviewAsync.hasPending) break;
+			snap = std::move(gPreviewAsync.pendingSnapshot);
+			src = std::move(gPreviewAsync.pendingSrc);
+			sw = gPreviewAsync.psw;
+			sh = gPreviewAsync.psh;
+			gen = gPreviewAsync.pendingGen;
+			gPreviewAsync.hasPending = false;
+		}
+		if (ctx->device == 0 || snap != workerSnapshot)
+		{
+			JSON_Value *rv = json_parse_string(snap.c_str());
+			if (rv)
+			{
+				JSON_Object *ro = json_value_get_object(rv);
+				if (ro) deserialize_snapshot_from_json(ro);
+				json_value_free(rv);
+			}
+			build_applystack();
+			workerSnapshot = snap;
+		}
+		ctx->dirty = 0;
+		ctx->dirtyPic = 0;
+		if (ctx->device && sw > 0 && sh > 0)
+		{
+			int n = sw * sh;
+			if (srcCap < n)
+			{
+				free(srcBuf);
+				srcBuf = (unsigned int *)malloc((size_t)n * 4);
+				srcCap = n;
+			}
+			ctx->sourceImageX = sw;
+			ctx->sourceImageY = sh;
+			ctx->sourceImageData = srcBuf;
+			if (srcBuf && (int)src.size() >= n)
+				memcpy(srcBuf, src.data(), (size_t)n * 4);
+			int dw = ctx->device->mXRes, dh = ctx->device->mYRes;
+			int dp = dw * dh;
+			if (sw == dw && sh == dh && srcBuf)
+				memcpy(ctx->bitmapOrig, srcBuf, (size_t)dp * 4);
+			else
+			{
+				for (int y = 0; y < dh; y++)
+					for (int x = 0; x < dw; x++)
+						ctx->bitmapOrig[y * dw + x] = (srcBuf && x < sw && y < sh)
+							? srcBuf[y * sw + x] : 0xff000000u;
+			}
+			ctx->dirty = 1;
+			ctx->dirtyPic = 1;
+			process_image();
+			ctx->device->filter();
+			std::vector<unsigned int> ro(ctx->bitmapOrig, ctx->bitmapOrig + dp);
+			std::vector<unsigned int> rp(ctx->bitmapProc, ctx->bitmapProc + dp);
+			std::vector<unsigned int> rs(ctx->bitmapSpec, ctx->bitmapSpec + dp);
+			{
+				std::lock_guard<std::mutex> lk(gPreviewAsync.m);
+				gPreviewAsync.resultGen = gen;
+				gPreviewAsync.rw = dw;
+				gPreviewAsync.rh = dh;
+				gPreviewAsync.rOrig.swap(ro);
+				gPreviewAsync.rProc.swap(rp);
+				gPreviewAsync.rSpec.swap(rs);
+				gPreviewAsync.hasResult = true;
+			}
+		}
+	}
+	clear_modifiers();
+	if (ctx->device) { delete ctx->device; ctx->device = 0; }
+	free(srcBuf);
+	gProcCtx = 0;
+	delete ctx;
+}
+
+static void preview_async_submit()
+{
+	if (!gPreviewAsync.started)
+	{
+		gPreviewAsync.started = true;
+		gPreviewAsync.stop = false;
+		gPreviewAsync.th = std::thread(preview_async_thread);
+	}
+	if (!gSourceImageData || !gDevice) return;
+	std::string snap = make_processing_snapshot();
+	std::lock_guard<std::mutex> lk(gPreviewAsync.m);
+	gPreviewAsync.pendingSnapshot = snap;
+	gPreviewAsync.psw = gSourceImageX;
+	gPreviewAsync.psh = gSourceImageY;
+	int n = gSourceImageX * gSourceImageY;
+	if (n > 0)
+		gPreviewAsync.pendingSrc.assign(gSourceImageData, gSourceImageData + n);
+	gPreviewAsync.pendingGen = ++gPreviewAsync.nextGen;
+	gPreviewAsync.hasPending = true;
+	gPreviewAsync.cv.notify_one();
+}
+
+static void preview_async_poll()
+{
+	if (!gPreviewAsync.started) return;
+	std::vector<unsigned int> ro, rp, rs;
+	int rw = 0, rh = 0;
+	unsigned int gen = 0;
+	{
+		std::lock_guard<std::mutex> lk(gPreviewAsync.m);
+		if (!gPreviewAsync.hasResult) return;
+		gPreviewAsync.hasResult = false;
+		gen = gPreviewAsync.resultGen;
+		rw = gPreviewAsync.rw;
+		rh = gPreviewAsync.rh;
+		ro.swap(gPreviewAsync.rOrig);
+		rp.swap(gPreviewAsync.rProc);
+		rs.swap(gPreviewAsync.rSpec);
+	}
+	if (gen != gPreviewAsync.nextGen) return; // stale (dropped frame)
+	if (!gDevice || gDevice->mXRes != rw || gDevice->mYRes != rh) return;
+	int n = rw * rh;
+	if ((int)ro.size() != n || (int)rp.size() != n || (int)rs.size() != n) return;
+	memcpy(gBitmapOrig, ro.data(), (size_t)n * 4);
+	memcpy(gBitmapProc, rp.data(), (size_t)n * 4);
+	memcpy(gBitmapSpec, rs.data(), (size_t)n * 4);
+	update_texture(gTextureOrig, gBitmapOrig);
+	update_texture(gTextureProc, gBitmapProc);
+	update_texture(gTextureSpec, gBitmapSpec);
+	gHistCacheValid = false;
+}
+
+static void preview_async_stop()
+{
+	if (!gPreviewAsync.started) return;
+	{
+		std::lock_guard<std::mutex> lk(gPreviewAsync.m);
+		gPreviewAsync.stop = true;
+	}
+	gPreviewAsync.cv.notify_one();
+	if (gPreviewAsync.th.joinable())
+		gPreviewAsync.th.join();
+	gPreviewAsync.started = false;
+}
+
 static void apply_ui_style()
 {
 	ImGuiStyle st = ImGuiStyle();
@@ -2178,6 +2358,7 @@ int main(int aParamc, char**aParams)
 {
 	SDL_SysWMinfo wminfo;
 
+	gMainThreadId = std::this_thread::get_id();
 	GetCurrentDirectoryA(MAX_PATH, gStartupCwd);
 	{
 		std::string cfg = platform::user_config_dir();
@@ -3081,6 +3262,8 @@ int main(int aParamc, char**aParams)
 				ImGui::Combo("Track changes to source image", &gOptTrackFile, "Do not track\0Reload when changed\0");
 				if (ImGui::Combo("Keep window topmost", &gOptTopmost, "Normal window\0Topmost window\0")) gDirty = 1;
 				{ bool t = (gOptAutosave != 0); if (ImGui::Checkbox("Autosave every 60 s", &t)) gOptAutosave = t ? 1 : 0; }
+				{ bool t = (gOptAsyncPreview != 0); if (ImGui::Checkbox("Async GUI preview", &t)) gOptAsyncPreview = t ? 1 : 0; }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Process preview frames in a worker thread (drop-frame);\nfalls back to sync when unavailable");
 				if (ImGui::Combo("UI theme", &gOptTheme, "Classic\0Dark\0Light\0"))
 					apply_ui_style();
 				if (ImGui::SliderFloat("UI scale", &gOptUiScale, 0.75f, 2.0f, "%.2fx"))
@@ -4207,20 +4390,31 @@ int main(int aParamc, char**aParams)
 
 		if (gDirty)
 		{
-			Uint64 t0 = SDL_GetPerformanceCounter();
-			process_image();
-			gDevice->filter();
-			gImageEpoch++;
-			Uint64 t1 = SDL_GetPerformanceCounter();
-			Uint64 freq = SDL_GetPerformanceFrequency();
-			if (freq > 0)
-				gLastProcessMs = (float)((double)(t1 - t0) * 1000.0 / (double)freq);
+			bool asyncOk = (gOptAsyncPreview != 0) && gSourceImageData && gSourceImageX > 0 && gSourceImageY > 0 &&
+				!gVideoExportActive && !gExportRunning;
+			if (asyncOk)
+			{
+				preview_async_submit();
+				gDirty = 0;
+				gDirtyPic = 0;
+			}
+			else
+			{
+				Uint64 t0 = SDL_GetPerformanceCounter();
+				process_image();
+				gDevice->filter();
+				gImageEpoch++;
+				Uint64 t1 = SDL_GetPerformanceCounter();
+				Uint64 freq = SDL_GetPerformanceFrequency();
+				if (freq > 0)
+					gLastProcessMs = (float)((double)(t1 - t0) * 1000.0 / (double)freq);
 
-			update_texture(gTextureProc, gBitmapProc);
-			update_texture(gTextureSpec, gBitmapSpec);
-			
-			gDirty = 0;
-			gDirtyPic = 0;
+				update_texture(gTextureProc, gBitmapProc);
+				update_texture(gTextureSpec, gBitmapSpec);
+
+				gDirty = 0;
+				gDirtyPic = 0;
+			}
 
 #ifdef _WIN32
 			if (gOptTopmost)
@@ -4230,6 +4424,8 @@ int main(int aParamc, char**aParams)
 #endif
 				
 		}
+
+		preview_async_poll();
 
 		// Debounced keyframe sidecar write: flush ~500ms after the last change (2.3)
 		if (gKeyframesSidecarDirty && SDL_GetTicks() - gKeyframesSidecarLastChange >= 500)
@@ -4350,6 +4546,7 @@ int main(int aParamc, char**aParams)
     // Don't lose keyframe edits made within the debounce window (2.3)
     keyframe_flush_sidecar();
     gFrameLoader.stop();
+    preview_async_stop();
 
     if (uiSmoke)
     {
