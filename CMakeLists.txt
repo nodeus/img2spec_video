@@ -58,6 +58,7 @@ set(SOURCES
         src/videopipeline.h
         src/export_queue.h
         src/history.h
+        src/autosave.h
         src/keyframemanager.h
         src/exportmanager.h
 
