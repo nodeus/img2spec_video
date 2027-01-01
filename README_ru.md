@@ -72,6 +72,7 @@ PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассембл�
 - **Пресеты экспорта** (MP4 x1/x4, MKV x2, GIF x2), **очередь экспорта** (Add to queue / Start queue / Clear queue), статус ffmpeg/ffprobe, оценка размера/времени вывода
 - Форматы экспорта проверяются E2E-тестом `video_export_e2e`
 - Экспорт без keyframes/дампов автоматически использует параллельный `--pipe-workers` (до 8 воркеров)
+- Превью в GUI обрабатывается асинхронно в worker-потоке с drop-frame (Options → Async GUI preview, по умолчанию включено; загрузка GL-текстур — в main-потоке)
 
 Экспорт из GUI, прогресс и отмена используют кроссплатформенный тройной пайп (`ffmpeg → img2spec --pipe → ffmpeg`) и работают на Windows, Linux и macOS. [Пайп в Terminal](#macos) остаётся для скриптов; ffmpeg и ffprobe должны быть в PATH (или рядом с исполняемым файлом).
 
