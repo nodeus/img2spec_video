@@ -1,4 +1,4 @@
-/*
+﻿/*
  *	Copyright (c) 2015-2016 Jari Komppa, http://iki.fi/sol
  *
  *	This software is provided 'as-is', without any express or implied
@@ -25,7 +25,9 @@ Still, if you find it useful, great!
 */
 
 #ifdef _WIN32
+#ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
+#endif
 #define NOMINMAX
 #endif
 
@@ -719,7 +721,7 @@ void loadworkspace(char *aFilename = nullptr)
     else if ((FileName = openDialog("Load workspace",
                                     "Image Spectrumizer Workspace (*.isw)\0*.isw\0"
                                             "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0")))
-        ;
+        {}
 
 	if (FileName)
 	{
@@ -1117,7 +1119,7 @@ bool loadimg(char *aFilename = nullptr)
                                             "PNM (*.pnm)\0*.pnm\0"
                                             "SCR (*.scr)\0*.scr\0"
                                             "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0")))
-        ;
+        {}
 
 	if (FileName)
 	{
@@ -1256,7 +1258,7 @@ void savepng(char *aFilename = nullptr)
                         "PNG (*.png)\0*.png\0"
                         "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                         "png")))
-        ;
+        {}
 
 	if (FileName)
 	{
@@ -1275,7 +1277,7 @@ void savescr(char *aFilename = nullptr)
                                     "scr (*.scr)\0*.scr\0"
                                     "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                                     "scr")))
-        ;
+        {}
 
     if (FileName)
     {
@@ -1295,7 +1297,7 @@ void saveh(char *aFilename = 0)
                                     "C header (*.h)\0*.h\0"
                                             "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                                     "h")))
-        ;
+        {}
 
     if (FileName)
     {
@@ -1316,7 +1318,7 @@ void saveinc(char *aFilename = 0)
                                     "inc (*.inc)\0*.inc\0"
                                             "All Files (" ALL_FILES ")\0" ALL_FILES "\0\0",
                                     "inc")))
-        ;
+        {}
 
     if (FileName)
     {
