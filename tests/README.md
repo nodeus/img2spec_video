@@ -144,8 +144,9 @@ CTest skip code 77 when ffmpeg is not available.
   MonoDither ordered family.
 * `params_selftest` (`--params-selftest`) — malformed device options and
   extreme modifier parameters are clamped safely (no crashes/OOB).
-* `resize_selftest` (`--resize-selftest`) — parallel ScalePos downscale
-  (`fast_resize.h`) is byte-identical to `stbir_resize_uint8` across dims/scales.
+* `resize_selftest` (`--resize-selftest`) — parallel ScalePos resize
+  (`fast_resize.h`, downscale and upscale) is byte-identical to
+  `stbir_resize_uint8` across dims/scales.
 
 ## Recording baselines for a new platform
 

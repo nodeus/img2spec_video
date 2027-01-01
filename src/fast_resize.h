@@ -149,10 +149,7 @@ static bool fast_stbir_resize_uint8(const unsigned char *input_pixels, int input
 	stbir__setup(&info, input_w, input_h, output_w, output_h, num_channels);
 	stbir__calculate_transform(&info, 0, 0, 1, 1, NULL);
 	stbir__choose_filter(&info, STBIR_FILTER_DEFAULT, STBIR_FILTER_DEFAULT);
-	// Only the downsampling-height path is parallelized; upsampling falls back
-	// to the stock stb implementation.
-	if (stbir__use_height_upsampling(&info))
-		return false;
+	bool heightUp = stbir__use_height_upsampling(&info) != 0;
 
 	info.input_data = input_pixels;
 	info.input_stride_bytes = input_stride_in_bytes ? input_stride_in_bytes : num_channels * input_w;
@@ -188,10 +185,31 @@ static bool fast_stbir_resize_uint8(const unsigned char *input_pixels, int input
 	stbir__calculate_filters(&info, info.vertical_contributors, info.vertical_coefficients,
 		info.vertical_filter, info.vertical_scale, info.vertical_shift, input_h, output_h);
 
-	const int rows = info.vertical_num_contributors;
+	// Source scanlines needed by the vertical pass.
+	// Height downsample: vertical contributors are indexed by input scanline
+	// (with margin), and each contributor scatters into output rows.
+	// Height upsample: contributors are indexed by output row, and each gathers
+	// from input scanlines.
+	int srcFirst = 0, srcCount = 0;
+	if (!heightUp)
+	{
+		srcFirst = -info.vertical_filter_pixel_margin;
+		srcCount = info.vertical_num_contributors;
+	}
+	else
+	{
+		int mn = 0, mx = 0;
+		for (int k = 0; k < info.vertical_num_contributors; k++)
+		{
+			if (k == 0 || vcontrib[(size_t)k].n0 < mn) mn = vcontrib[(size_t)k].n0;
+			if (k == 0 || vcontrib[(size_t)k].n1 > mx) mx = vcontrib[(size_t)k].n1;
+		}
+		srcFirst = mn;
+		srcCount = mx - mn + 1;
+	}
 	const int rowFloats = output_w * num_channels;
 	const int decodeFloats = (input_w + info.horizontal_filter_pixel_margin * 2) * num_channels;
-	std::vector<float> horizontal((size_t)rows * (size_t)rowFloats);
+	std::vector<float> horizontal((size_t)srcCount * (size_t)rowFloats);
 	const int decodeType = STBIR__DECODE(STBIR_TYPE_UINT8, STBIR_COLORSPACE_LINEAR);
 
 	auto horizontal_rows = [&](int begin, int end)
@@ -205,7 +223,7 @@ static bool fast_stbir_resize_uint8(const unsigned char *input_pixels, int input
 		{
 			float *dst = horizontal.data() + (size_t)y * (size_t)rowFloats;
 			memset(dst, 0, (size_t)rowFloats * sizeof(float));
-			int sourceY = y - info.vertical_filter_pixel_margin;
+			int sourceY = srcFirst + y;
 			stbir__decode_scanline(&local, sourceY);
 			if (stbir__use_width_upsampling(&info))
 				stbir__resample_horizontal_upsample(&local, sourceY, dst);
@@ -223,30 +241,44 @@ static bool fast_stbir_resize_uint8(const unsigned char *input_pixels, int input
 		for (int k = begin; k < end; k++)
 		{
 			memset(encodeBuf.data(), 0, (size_t)rowFloats * sizeof(float));
-			for (int y = 0; y < rows; y++)
+			if (!heightUp)
 			{
-				const stbir__contributors &c = vcontrib[(size_t)y];
-				if (k < c.n0 || k > c.n1) continue;
-				float coeff = vcoef[(size_t)info.vertical_coefficient_width * (size_t)y + (size_t)(k - c.n0)];
-				const float *src = horizontal.data() + (size_t)y * (size_t)rowFloats;
-				for (int i = 0; i < rowFloats; i++)
-					encodeBuf[(size_t)i] += src[i] * coeff;
+				for (int y = 0; y < srcCount; y++)
+				{
+					const stbir__contributors &c = vcontrib[(size_t)y];
+					if (k < c.n0 || k > c.n1) continue;
+					float coeff = vcoef[(size_t)info.vertical_coefficient_width * (size_t)y + (size_t)(k - c.n0)];
+					const float *src = horizontal.data() + (size_t)y * (size_t)rowFloats;
+					for (int i = 0; i < rowFloats; i++)
+						encodeBuf[(size_t)i] += src[i] * coeff;
+				}
+			}
+			else
+			{
+				const stbir__contributors &c = vcontrib[(size_t)k];
+				for (int sy = c.n0; sy <= c.n1; sy++)
+				{
+					float coeff = vcoef[(size_t)info.vertical_coefficient_width * (size_t)k + (size_t)(sy - c.n0)];
+					const float *src = horizontal.data() + (size_t)(sy - srcFirst) * (size_t)rowFloats;
+					for (int i = 0; i < rowFloats; i++)
+						encodeBuf[(size_t)i] += src[i] * coeff;
+				}
 			}
 			char *out = (char *)output_pixels + (size_t)k * (size_t)info.output_stride_bytes;
 			stbir__encode_scanline(&local, output_w, out, encodeBuf.data(), num_channels, -1, decodeType);
 		}
 	};
 
-	long long work = (long long)rows * rowFloats;
+	long long work = (long long)srcCount * rowFloats;
 	bool usePool = work >= 65536;
 	if (usePool)
 	{
-		FastResizePool::instance().parallel_for(rows, horizontal_rows);
+		FastResizePool::instance().parallel_for(srcCount, horizontal_rows);
 		FastResizePool::instance().parallel_for(output_h, vertical_rows);
 	}
 	else
 	{
-		horizontal_rows(0, rows);
+		horizontal_rows(0, srcCount);
 		vertical_rows(0, output_h);
 	}
 	return true;

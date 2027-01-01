@@ -1597,7 +1597,10 @@ int main(int aParamc, char**aParams)
 				{320,200,240,150}, {256,192,128,96}, {256,192,100,75},
 				{333,211,200,150}, {100,200,200,150}, {64,64,32,32},
 				{63,201,150,100}, {320,200,320,150}, {320,200,319,199},
-				{17,5,9,3}, {1,1,1,1}, {1000,3,500,2}, {257,193,130,97}
+				{17,5,9,3}, {1,1,1,1}, {1000,3,500,2}, {257,193,130,97},
+				// height upsampling / mixed up+down cases
+				{128,96,256,192}, {256,192,384,288}, {200,100,150,200},
+				{10,10,25,17}, {63,17,100,50}, {32,32,32,64}
 			};
 			unsigned int seed = 123456789u;
 			for (size_t ci = 0; ci < sizeof(cases)/sizeof(cases[0]); ci++)
@@ -1627,7 +1630,7 @@ int main(int aParamc, char**aParams)
 					return 1;
 				}
 			}
-			fprintf(stderr, "PASS resize: parallel downscale is byte-identical to stbir_resize_uint8\n");
+			fprintf(stderr, "PASS resize: parallel resize is byte-identical to stbir_resize_uint8\n");
 			return 0;
 		}
 	}
