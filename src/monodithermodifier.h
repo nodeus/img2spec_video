@@ -128,6 +128,57 @@ public:
 #pragma warning(default:4244; default:4800)
 		if (mFamily < 0) mFamily = 0;
 		if (mFamily > 10) mFamily = 0;
+		if (mSeed < 0) mSeed = 0;
+		if (mSeed > 9999) mSeed = 9999;
+		mV = (float)LD_ClampD(mV, 0.0, 2.0);
+		if (mInvert) mInvert = 1;
+		if (mMaskMode != 0) mMaskMode = 1;
+		if (mGamma) mGamma = 1;
+		if (mThreshold < 0) mThreshold = 0;
+		if (mThreshold > 1000) mThreshold = 1000;
+		mNoise = (float)LD_ClampD(mNoise, 0.0, 1.0);
+		if (mGridW < 1) mGridW = 1;
+		if (mGridW > 16) mGridW = 16;
+		if (mGridH < 1) mGridH = 1;
+		if (mGridH > 16) mGridH = 16;
+		if (mGridMin < 0) mGridMin = 0;
+		if (mGridMin > 256) mGridMin = 256;
+		if (mGridAlt) mGridAlt = 1;
+		if (mPattern < 0) mPattern = 0;
+		if (mPattern >= LD_PATTERN_COUNT) mPattern = 0;
+		if (mDotDiff < 0) mDotDiff = 0;
+		if (mDotDiff >= LD_DOTDIFF_COUNT) mDotDiff = 0;
+		if (mDotClass < 0) mDotClass = 0;
+		if (mDotClass >= LD_DOTCLASS_COUNT) mDotClass = 1;
+		if (mLippens < 0) mLippens = 0;
+		if (mLippens >= LD_LIPPENS_COUNT) mLippens = 0;
+		if (mVarType != 0) mVarType = 1;
+		if (mVarSerp) mVarSerp = 1;
+		if (mDBS < 0) mDBS = 0;
+		if (mDBS > 7) mDBS = 7;
+		if (mKallRandom) mKallRandom = 1;
+		if (mRiemCurve < 0) mRiemCurve = 0;
+		if (mRiemCurve >= LD_CURVE_COUNT) mRiemCurve = 0;
+		if (mRiemOrig) mRiemOrig = 1;
+		if (mErrModel < 0) mErrModel = 0;
+		if (mErrModel >= LD_ERRDIFF_COUNT) mErrModel = 0;
+		if (mErrDir < 0) mErrDir = 0;
+		if (mErrDir > 3) mErrDir = 3;
+		mErrSigma = (float)LD_ClampD(mErrSigma, 0.0, 1.0);
+		if (mOrdMatrix < 0) mOrdMatrix = 0;
+		if (mOrdMatrix >= LD_ORDERED_COUNT) mOrdMatrix = 3;
+		mOrdSigma = (float)LD_ClampD(mOrdSigma, 0.0, 0.2);
+		if (mOrdVarStep < 0) mOrdVarStep = 0;
+		if (mOrdVarStep > 100) mOrdVarStep = 100;
+		if (mOrdGradSize < 2) mOrdGradSize = 2;
+		if (mOrdGradSize > 64) mOrdGradSize = 64;
+		mOrdGradA = (float)LD_ClampD(mOrdGradA, 0.0, 1.0);
+		mOrdGradB = (float)LD_ClampD(mOrdGradB, 0.0, 1.0);
+		mOrdGradC = (float)LD_ClampD(mOrdGradC, 0.0, 100.0);
+		if (mOrdXOfs < 0) mOrdXOfs = 0;
+		if (mOrdXOfs > 32) mOrdXOfs = 32;
+		if (mOrdYOfs < 0) mOrdYOfs = 0;
+		if (mOrdYOfs > 32) mOrdYOfs = 32;
 	}
 
 	virtual int gettype()
@@ -342,6 +393,8 @@ public:
 			mOut = new uint8_t[n];
 			mOutN = n; mOutW = w; mOutH = h;
 		}
+		if (!mImg || !mOut)
+			return;
 		// Zero every frame: some libdither writers (e.g. Riemersma below
 		// threshold, unvisited curve pixels, transparent) leave out[] untouched.
 		memset(mOut, 0, (size_t)n);
@@ -375,26 +428,31 @@ public:
 		case 2:
 		{
 			TilePattern *p = LD_PATTERNS[mPattern < 0 || mPattern >= LD_PATTERN_COUNT ? 0 : mPattern]();
-			pattern_dither(mImg, p, mOut);
-			TilePattern_free(p);
+			if (p)
+			{
+				pattern_dither(mImg, p, mOut);
+				TilePattern_free(p);
+			}
 			break;
 		}
 		case 3:
 		{
 			DotDiffusionMatrix *d = LD_DOTDIFFS[mDotDiff < 0 || mDotDiff >= LD_DOTDIFF_COUNT ? 0 : mDotDiff]();
 			DotClassMatrix *c = LD_DOTCLASS[mDotClass < 0 || mDotClass >= LD_DOTCLASS_COUNT ? 1 : mDotClass]();
-			dot_diffusion_dither(mImg, d, c, mOut);
-			DotDiffusionMatrix_free(d);
-			DotClassMatrix_free(c);
+			if (d && c)
+				dot_diffusion_dither(mImg, d, c, mOut);
+			if (d) DotDiffusionMatrix_free(d);
+			if (c) DotClassMatrix_free(c);
 			break;
 		}
 		case 4:
 		{
 			DotClassMatrix *c = get_dotlippens_class_matrix();
 			DotLippensCoefficients *k = LD_LIPPENS[mLippens < 0 || mLippens >= LD_LIPPENS_COUNT ? 0 : mLippens]();
-			dotlippens_dither(mImg, c, k, mOut);
-			DotClassMatrix_free(c);
-			DotLippensCoefficients_free(k);
+			if (c && k)
+				dotlippens_dither(mImg, c, k, mOut);
+			if (c) DotClassMatrix_free(c);
+			if (k) DotLippensCoefficients_free(k);
 			break;
 		}
 		case 5:
@@ -413,16 +471,22 @@ public:
 		case 8:
 		{
 			RiemersmaCurve *c = LD_CURVES[mRiemCurve < 0 || mRiemCurve >= LD_CURVE_COUNT ? 0 : mRiemCurve]();
-			riemersma_dither(mImg, c, mRiemOrig != 0, mOut);
-			RiemersmaCurve_free(c);
+			if (c)
+			{
+				riemersma_dither(mImg, c, mRiemOrig != 0, mOut);
+				RiemersmaCurve_free(c);
+			}
 			break;
 		}
 		case 9:
 		{
 			int md = mErrModel < 0 || mErrModel >= LD_ERRDIFF_COUNT ? 0 : mErrModel;
 			ErrorDiffusionMatrix *m = LD_ERRDIFF[md].fn();
-			error_diffusion_dither(mImg, m, (mErrDir >= 2), mErrSigma, mOut);
-			ErrorDiffusionMatrix_free(m);
+			if (m)
+			{
+				error_diffusion_dither(mImg, m, (mErrDir >= 2), mErrSigma, mOut);
+				ErrorDiffusionMatrix_free(m);
+			}
 			break;
 		}
 		default:

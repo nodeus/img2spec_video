@@ -16,7 +16,20 @@ public:
 	{
 		if (ImGui::Combo("Wide or tall tiles", &mOptTileType, "Tall (64x24)\0Wide (32x48)\0")) { gDirty = 1; gDirtyPic = 1; }
 		if (ImGui::SliderFloat("Bright attribute bias", &mOptBright, 0, 1)) gDirty = 1;
-		if (ImGui::Combo("Attribute cell size", &mOptCellSize, "8x8 (standard)\08x4 (bicolor)\08x2\08x1\0")) { gDirty = 1; mOptHeightCells = mXRes / (8 >> mOptCellSize); mXRes = mOptHeightCells * (8 >> mOptCellSize); gDirtyPic = 1; }
+		if (ImGui::Combo("Attribute cell size", &mOptCellSize, "8x8 (standard)\08x4 (bicolor)\08x2\08x1\0"))
+		{
+			gDirty = 1;
+			int cellh = 8 >> mOptCellSize;
+			int hc = mYRes / cellh;
+			if (hc < 1) hc = 1;
+			if (hc > 512 / cellh) hc = 512 / cellh;
+			mOptHeightCells = hc;
+			mYRes = hc * cellh;
+			if (mOptWidthCells < 1) mOptWidthCells = 1;
+			if (mOptWidthCells > 128) mOptWidthCells = 128;
+			mXRes = mOptWidthCells * 8;
+			gDirtyPic = 1;
+		}
 		if (ImGui::SliderInt("Bitmap width in cells", &mOptWidthCells, 1, 1028 / 8)) { gDirty = 1; gDirtyPic = 1; mXRes = mOptWidthCells * 8; }
 		if (ImGui::SliderInt("Bitmap height in cells", &mOptHeightCells, 1, 512 / (8 >> mOptCellSize))) { gDirty = 1; gDirtyPic = 1; mYRes = mOptHeightCells * (8 >> mOptCellSize); }
 		ImGui::Combo("Bitmap order when saving", &mOptScreenOrder, "Linear order\0Spectrum video RAM order\0");
@@ -46,6 +59,19 @@ public:
 		READCONFIG(mOptHeightCells);
 #pragma warning(default:4244; default:4800)
 #undef READCONFIG
+		if (mOptTileType < 0) mOptTileType = 0;
+		if (mOptTileType > 1) mOptTileType = 1;
+		if (mOptCellSize < 0) mOptCellSize = 0;
+		if (mOptCellSize > 3) mOptCellSize = 3;
+		if (mOptWidthCells < 1) mOptWidthCells = 1;
+		if (mOptWidthCells > 128) mOptWidthCells = 128;
+		if (mOptHeightCells < 1) mOptHeightCells = 1;
+		int maxHC = 512 / (8 >> mOptCellSize);
+		if (mOptHeightCells > maxHC) mOptHeightCells = maxHC;
+		if (mOptScreenOrder < 0) mOptScreenOrder = 0;
+		if (mOptScreenOrder > 1) mOptScreenOrder = 1;
+		if (!(mOptBright >= 0.0f)) mOptBright = 0.0f;
+		if (mOptBright > 1.0f) mOptBright = 1.0f;
 		mXRes = mOptWidthCells * 8;
 		mYRes = mOptHeightCells * (8 >> mOptCellSize);
 

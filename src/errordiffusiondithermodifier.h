@@ -49,6 +49,12 @@ public:
 		if (mModel > LD_ERRDIFF_COUNT - 1) mModel = LD_ERRDIFF_COUNT - 1;
 		if (mCompare < 0) mCompare = 0;
 		if (mCompare > LD_COMPARE_COUNT - 1) mCompare = LD_COMPARE_COUNT - 1;
+		if (mDirection < 0) mDirection = 0;
+		if (mDirection > 3) mDirection = 3;
+		mV = (float)LD_ClampD(mV, 0.0, 2.0);
+		mSigma = (float)LD_ClampD(mSigma, 0.0, 1.0);
+		if (mSeed < 0) mSeed = 0;
+		if (mSeed > 9999) mSeed = 9999;
 	}
 
 	virtual int gettype()
@@ -161,9 +167,15 @@ public:
 		bool mirror = (mDirection == 1 || mDirection == 3);
 		bool serpentine = (mDirection >= 2);
 		LD_FillColorImage(mImg, mWork, w, mirror, true);
+		if (!mImg || !mOut)
+			return;
 		LD_EnsurePalette(mPal, mPalDev, 64, mPalCount, mPalMode, mPalVersion, gDevice, mCompare);
+		if (!mPal)
+			return;
 
 		ErrorDiffusionMatrix *m = LD_ERRDIFF[mModel].fn();
+		if (!m)
+			return;
 		error_diffusion_dither_color(mImg, m, mPal, serpentine, mOut);
 		ErrorDiffusionMatrix_free(m);
 		CachedPalette_free_cache(mPal);

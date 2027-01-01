@@ -1,4 +1,4 @@
-
+﻿
 class C64MulticolorDevice : public C64HiresDevice
 {
 public:
@@ -22,7 +22,7 @@ public:
 		mOptHeightCells = mYRes / 8;
 		mAttrEpoch = 0xFFFFFFFFu;
 
-		memset(mAttributes, 0, 128 * 64 * 8 * 2);
+		memset(mAttributes, 0, sizeof(mAttributes));
 		memset(mBitmap, 0, 128 * 512);
 	}
 

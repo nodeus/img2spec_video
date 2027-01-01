@@ -37,6 +37,20 @@ public:
 			sprintf(temp, "mPoints[%d].y", i);
 			if (json_object_dotget_value(root, temp)) mPoints[i].y = (float)json_object_dotget_number(root, temp);
 		}
+		// Sanitize non-finite / out-of-range control points from edited JSON.
+		for (i = 0; i < 16; i++)
+		{
+			if (!(mPoints[i].x >= -1.0f && mPoints[i].x <= 1.0f))
+				mPoints[i].x = (mPoints[i].x > 1.0f) ? 1.0f : -1.0f;
+			if (!(mPoints[i].y >= -1.0f && mPoints[i].y <= 2.0f))
+				mPoints[i].y = (mPoints[i].y > 2.0f) ? 2.0f : 0.0f;
+		}
+		// Ensure a valid sentinel if the file listed no terminating -1.
+		bool hasSentinel = false;
+		for (i = 0; i < 16; i++)
+			if (mPoints[i].x < 0.0f) { hasSentinel = true; break; }
+		if (!hasSentinel)
+			mPoints[15].x = -1.0f;
 	}
 
 	virtual int gettype()
@@ -47,6 +61,11 @@ public:
 
 	CurveModifier()
 	{
+		for (int i = 0; i < 16; i++)
+		{
+			mPoints[i].x = -1;
+			mPoints[i].y = 0;
+		}
 		mPoints[0].x = 0;
 		mPoints[0].y = 0;
 		mPoints[1].x = 1;
