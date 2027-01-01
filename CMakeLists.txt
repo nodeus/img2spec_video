@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.7)
-project(Img2Spec VERSION 5.9.8 LANGUAGES C CXX)
+project(Img2Spec VERSION 5.9.9 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +63,21 @@ set(SOURCES
         src/autosave.h
         src/keyframemanager.h
         src/exportmanager.h
+        src/keyframes_ui.h
+        src/export_ui.h
+        src/image_panel_ui.h
+        src/windows_ui.h
+        src/modifiers_panel_ui.h
+        src/preview_async.h
+        src/pipe_loop.h
+        src/custom_palette.h
+        src/batch_cli.h
+        src/ui_chrome.h
+        src/modifier_ui.h
+        src/fast_resize.h
+        src/selftests.h
+        src/workspace_presets.h
+        src/main_loop_helpers.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
@@ -240,7 +255,9 @@ if (BUILD_TESTING)
             COMMAND $<TARGET_FILE:img2spec_video> --ordered-selftest)
     add_test(NAME params_selftest
             COMMAND $<TARGET_FILE:img2spec_video> --params-selftest)
-    set_tests_properties(history_selftest preset_selftest cell_selftest autosave_selftest preview_selftest ordered_selftest params_selftest PROPERTIES TIMEOUT 60)
+    add_test(NAME resize_selftest
+            COMMAND $<TARGET_FILE:img2spec_video> --resize-selftest)
+    set_tests_properties(history_selftest preset_selftest cell_selftest autosave_selftest preview_selftest ordered_selftest params_selftest resize_selftest PROPERTIES TIMEOUT 60)
     if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.12")
         find_package(Python3 COMPONENTS Interpreter)
         set(TEST_PYTHON "${Python3_EXECUTABLE}")

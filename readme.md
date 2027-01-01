@@ -1,4 +1,4 @@
-# Image Spectrumizer 5.9.8
+# Image Spectrumizer 5.9.9
 
 ![Screenshot](img/img2spec-improved-main-window.png)
 
@@ -60,6 +60,7 @@ PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 - Linux `.deb` release artifact (system SDL2/GTK3; see `packaging/linux/make_deb.sh`)
 - **Cell inspector** window + zoomed tooltips (cell/pixel, Result/Modified/Original RGB, ZX attribute/ink/paper/bright/flash); hover tracking also on main previews.
 - **Themes** Classic/Dark/Light and **UI scale** 0.75–2.0x (HiDPI) in Options.
+- **Fast exact resampling**: Scale/Position uses a parallel `stbir` path (`fast_resize.h`) for downscale and upscale; output stays byte-identical to the reference `stbir_resize_uint8` (verified by `resize_selftest`).
 - Per-user configuration directory (`%APPDATA%\img2spec`, `~/.config/img2spec`, `~/Library/Application Support/img2spec`; override `IMG2SPEC_CONFIG_DIR`): presets, autosave, `imgui.ini`, crash log.
 - Unsaved-changes prompt on exit; keyboard shortcuts `Ctrl+O` (load workspace), `Ctrl+S` (save), `Ctrl+E` (export video), `Space`/arrows in video mode.
 - **File → Recent** list of the last 10 workspaces/images/videos (persisted in `<config>/recent.txt`); keyframe sidecars are stored next to the video (`<video>.keyframes.json`, legacy cwd path read as fallback).
@@ -86,7 +87,7 @@ GUI export, progress and cancellation use the cross-platform triple-pipe pipelin
 ### Video Keyframes
 
 - Save full modifier + device snapshots at specific frames
-- Auto-capture: any parameter change on current frame creates/updates a keyframe
+- Auto-capture: any parameter change on current frame creates/updates a keyframe (Options → Auto keyframe on parameter change, default off; use Update key / Add key buttons, or enable auto-capture)
 - Hold semantics: settings apply from keyframe until the next one
 - **Interpolation**: smooth parameter transitions between keyframes (checkbox + `--interpolate` CLI flag)
 - Timeline markers (red diamonds) show keyframe positions

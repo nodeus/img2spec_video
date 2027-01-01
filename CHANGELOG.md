@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.9.9 — Exact parallel resampling, opt-in keyframe auto-capture and refactor
+
+### Performance
+- **Scale/Position exact parallel `stbir`**: new `src/fast_resize.h` provides a byte-identical fast path for `stbir_resize_uint8` (downscale and upscale on both axes): persistent thread pool (up to 8 threads), parallel horizontal decode/resample and vertical accumulation/encode with the same filter coefficients and float accumulation order. Falls back to the stock `stbir_resize_uint8` when unavailable. 320×200→240×150: ~1.05 → ~0.5 ms/frame; `zx_filters` steady: ~6.99 → ~6.49 ms/frame; golden/CLI outputs unchanged.
+- **New test**: `resize_selftest` (`--resize-selftest`, CTest) compares the parallel path with `stbir_resize_uint8` across 19 dimension/scale cases (downscale, upscale, mixed, odd/tiny sizes) — 18 CTest tests total.
+
+### Behavior / UI
+- **Keyframe auto-capture is now opt-in**: `Options → Auto keyframe on parameter change` (`Config.gOptKeyAutoCapture`) defaults to **off**; changing parameters no longer creates/updates a keyframe unless enabled. `Update key` / `Add key` buttons and explicit keyframe operations always work. Applies to the main loop, device options and preset loading; `autosave_selftest` verifies the option is saved/restored.
+
+### Refactoring / technical debt
+- **`main.cpp` split further** (4754 → 1620 lines): extracted `src/selftests.h` (hidden CLI/self-test modes), `src/workspace_presets.h` (workspace/preset helpers), `src/main_loop_helpers.h` (export/history/dirty preview/periodic/unsaved-prompt/video loop helpers).
+- **Platform calls centralized**: `apply_window_topmost()` (`ui_chrome.h`), `export_install_crash_handler()` (`exportmanager.h`), startup cwd via `platform::get_cwd()` — no direct Win32 calls left in startup/main loop.
+- **Dead code removed**: `#if 0` block in `zx3x64device.h`, obsolete commented `glTexImage2D`, unused includes in `main.cpp`.
+
+### Docs
+- Version bump to 5.9.9 (CMake, `PACKAGE_VERSION`, Windows resource, README/README_ru, docs, tests, release workflow fallback); added `docs/release-notes-5.9.9.md`; docs index updated.
+
 ## 5.9.8 — Parameter safety audit (keyframes / presets / edited values)
 
 ### Fixes

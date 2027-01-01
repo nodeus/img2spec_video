@@ -4,9 +4,9 @@ These tests are a black-box safety net around the v5.9 behaviour that must not
 change during the refactoring. They use only the Python 3 standard library and
 the built `img2spec_video` executable; no test code is linked into the product.
 
-Current suite (5.9.8): 17 CTest tests (`ui_smoke` skips with code 77 without a
-display; `video_export_e2e` and `frame_loader` skip with code 77 when ffmpeg is
-not available).
+Current suite (5.9.9): 18 CTest tests (`ui_smoke` skips with code
+77 without a display; `video_export_e2e` and `frame_loader` skip with code 77
+when ffmpeg is not available).
 
 ## Quick start
 
@@ -144,6 +144,9 @@ CTest skip code 77 when ffmpeg is not available.
   MonoDither ordered family.
 * `params_selftest` (`--params-selftest`) — malformed device options and
   extreme modifier parameters are clamped safely (no crashes/OOB).
+* `resize_selftest` (`--resize-selftest`) — parallel ScalePos resize
+  (`fast_resize.h`, downscale and upscale) is byte-identical to
+  `stbir_resize_uint8` across dims/scales.
 
 ## Recording baselines for a new platform
 
