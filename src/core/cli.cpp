@@ -45,6 +45,8 @@ namespace core
 						opts.batch_recursive = true;
 					else if (strcmp(name, "preset") == 0 && i + 1 < argc)
 						opts.preset_path = argv[++i];
+					else if (strcmp(name, "ui-smoke-frames") == 0 && i + 1 < argc)
+						++i; // hidden smoke-test value; consumed here so it is not treated as a file
 					continue;
 				}
 
