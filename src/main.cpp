@@ -1465,6 +1465,8 @@ static std::string make_processing_snapshot()
 
 static int run_pipe_workers(int workers, int dw, int dh, int sw, int sh, int dpixels, int spixels)
 {
+	if (workers < 1) workers = 1;
+	if (workers > 64) workers = 64;
 	std::string snapshot = make_processing_snapshot();
 	ensure_spec_pal_tables();
 	std::vector<PipeWorkerSlot*> slots((size_t)workers);
@@ -2313,7 +2315,9 @@ int main(int aParamc, char**aParams)
 	pipe_mode = opts.pipe_mode ? 1 : 0;
 	gPipeWidth = opts.pipe_width;
 	gPipeHeight = opts.pipe_height;
-	gPipeWorkers = (opts.pipe_workers > 0) ? opts.pipe_workers : 1;
+	gPipeWorkers = opts.pipe_workers;
+	if (gPipeWorkers < 1) gPipeWorkers = 1;
+	if (gPipeWorkers > 64) gPipeWorkers = 64;
 	if (!opts.keys_path.empty())
 		_snprintf(gPipeKeysPath, sizeof(gPipeKeysPath), "%s", opts.keys_path.c_str());
 	if (!opts.dump_scr_dir.empty())
