@@ -1,6 +1,6 @@
 # Documentation index
 
-Current version: **5.9.6** (tag `v5.9.6`).
+Current version: **5.9.7** (tag `v5.9.7`).
 
 ## Milestone notes (historical, v5.9 → 5.9.0)
 
@@ -24,6 +24,7 @@ listed in `CHANGELOG.md` and the release notes below.
 - `release-notes-5.9.4.md` — release packaging fixes (`readme.md` case, `.deb` docs, Windows build all targets).
 - `release-notes-5.9.5.md` — frozen video preview fix (`gSourceVersion` in worker, `gImageEpoch`, `preview_selftest`).
 - `release-notes-5.9.6.md` — Attribute/Bitmap refresh from async preview, video preview audio + mute option.
+- `release-notes-5.9.7.md` — crash fix when navigating to keyframes with degenerate ordered dither gradient matrices.
 
 ## Related documentation
 

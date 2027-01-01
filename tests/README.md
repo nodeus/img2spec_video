@@ -4,7 +4,7 @@ These tests are a black-box safety net around the v5.9 behaviour that must not
 change during the refactoring. They use only the Python 3 standard library and
 the built `img2spec_video` executable; no test code is linked into the product.
 
-Current suite (5.9.6): 15 CTest tests (`ui_smoke` skips with code 77 without a
+Current suite (5.9.7): 16 CTest tests (`ui_smoke` skips with code 77 without a
 display; `video_export_e2e` and `frame_loader` skip with code 77 when ffmpeg is
 not available).
 
@@ -139,6 +139,9 @@ CTest skip code 77 when ffmpeg is not available.
   output on a new source frame with ScalePos active (per-thread cache
   invalidation, `gImageEpoch` refresh) and restores device attribute/bitmap
   state for the Attrib/bitmap window.
+* `ordered_selftest` (`--ordered-selftest`) — degenerate Interleaved Gradient
+  parameters (A=0/B=0 → NULL matrix) fall back safely in OrderedDither and
+  MonoDither ordered family.
 
 ## Recording baselines for a new platform
 

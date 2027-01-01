@@ -153,19 +153,30 @@ static OrderedDitherMatrix *LD_GetOrdered(int idx, int varStep, int gradSize, do
 {
 	if (idx < 0) idx = 0;
 	if (idx >= LD_ORDERED_COUNT) idx = 0;
+	OrderedDitherMatrix *m = 0;
 	if (idx < LD_ORDERED_FIXED)
-		return LD_ORDERED[idx].fn();
-	if (idx == LD_ORDERED_FIXED)
-		return get_variable_2x2_matrix(varStep);
-	if (idx == LD_ORDERED_FIXED + 1)
-		return get_variable_4x4_matrix(varStep);
-	return get_interleaved_gradient_noise(gradSize, ga, gb, gc);
+		m = LD_ORDERED[idx].fn();
+	else if (idx == LD_ORDERED_FIXED)
+		m = get_variable_2x2_matrix(varStep);
+	else if (idx == LD_ORDERED_FIXED + 1)
+		m = get_variable_4x4_matrix(varStep);
+	else
+		m = get_interleaved_gradient_noise(gradSize, ga, gb, gc);
+	if (!m)
+	{
+		// Degenerate parameters (e.g. gradient A=0 produces an all-zero
+		// matrix, for which libdither returns NULL) fall back to Bayer 8x8.
+		m = LD_ORDERED[3].fn();
+	}
+	return m;
 }
 
 // Cyclically shifted copy (for X/Y offsets). Returns 0 when no shift.
 // Caller frees the result with OrderedDitherMatrix_free().
 static OrderedDitherMatrix *LD_ShiftOrdered(OrderedDitherMatrix *m, int xofs, int yofs)
 {
+	if (!m)
+		return 0;
 	int w = m->width, h = m->height;
 	xofs %= w; if (xofs < 0) xofs += w;
 	yofs %= h; if (yofs < 0) yofs += h;
