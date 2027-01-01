@@ -1,6 +1,14 @@
+#pragma once
+#include <vector>
+
 class Device
 {
 public:
+	// Raw output buffers produced by filter() (attributes/bitmaps). Used to
+	// forward async preview results from the worker device to the main one.
+	virtual void snapshot_preview_state(std::vector<unsigned char> &out) { out.clear(); }
+	virtual void restore_preview_state(const std::vector<unsigned char> &in) { (void)in; }
+
 	virtual ~Device()
 	{
 		gDirty = 1;

@@ -82,7 +82,7 @@ Still, if you find it useful, great!
 #define VERSION "5.9"
 #endif
 #ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "5.9.5"
+#define PACKAGE_VERSION "5.9.6"
 #endif
 
 #define SERIALIZE(x) json_object_dotset_number(root, #x, x);
@@ -213,6 +213,7 @@ int gVideoWidth = 0;
 int gVideoHeight = 0;
 bool gVideoPlaying = false;
 bool gOptVideoLoop = false;
+bool gOptVideoMute = false;
 Uint32 gVideoPlayLastTick = 0;
 bool gWindowExport = false;
 bool gVideoExportActive = false;
@@ -744,6 +745,7 @@ void loadworkspace(char *aFilename = nullptr)
 				READCONFIG(gWindowKeyframes);
 				READCONFIG(gWindowPalette);
 				READCONFIG(gOptAsyncPreview);
+				READCONFIG(gOptVideoMute);
 				READCONFIG(gOptKeyEase);
 				READCONFIG(gOptImagesDocked);
 				READCONFIG(gOptTrackFile);
@@ -808,6 +810,7 @@ bool saveworkspace_to(const char *FileName)
 		WRITECONFIG(gWindowKeyframes);
 		WRITECONFIG(gWindowPalette);
 		WRITECONFIG(gOptAsyncPreview);
+		WRITECONFIG(gOptVideoMute);
 	WRITECONFIG(gOptKeyEase);
 	WRITECONFIG(gOptImagesDocked);
 	WRITECONFIG(gOptTrackFile);
@@ -1871,6 +1874,7 @@ struct PreviewAsyncState
 	unsigned int resultGen = 0;
 	int rw = 0, rh = 0;
 	std::vector<unsigned int> rOrig, rProc, rSpec;
+	std::vector<unsigned char> rDevState;
 	unsigned int nextGen = 0;
 };
 static PreviewAsyncState gPreviewAsync;
@@ -1948,6 +1952,8 @@ static void preview_async_thread()
 			std::vector<unsigned int> ro(ctx->bitmapOrig, ctx->bitmapOrig + dp);
 			std::vector<unsigned int> rp(ctx->bitmapProc, ctx->bitmapProc + dp);
 			std::vector<unsigned int> rs(ctx->bitmapSpec, ctx->bitmapSpec + dp);
+			std::vector<unsigned char> rst;
+			ctx->device->snapshot_preview_state(rst);
 			{
 				std::lock_guard<std::mutex> lk(gPreviewAsync.m);
 				gPreviewAsync.resultGen = gen;
@@ -1956,6 +1962,7 @@ static void preview_async_thread()
 				gPreviewAsync.rOrig.swap(ro);
 				gPreviewAsync.rProc.swap(rp);
 				gPreviewAsync.rSpec.swap(rs);
+				gPreviewAsync.rDevState.swap(rst);
 				gPreviewAsync.hasResult = true;
 			}
 		}
@@ -1993,6 +2000,7 @@ static void preview_async_poll()
 {
 	if (!gPreviewAsync.started) return;
 	std::vector<unsigned int> ro, rp, rs;
+	std::vector<unsigned char> rst;
 	int rw = 0, rh = 0;
 	unsigned int gen = 0;
 	{
@@ -2005,6 +2013,7 @@ static void preview_async_poll()
 		ro.swap(gPreviewAsync.rOrig);
 		rp.swap(gPreviewAsync.rProc);
 		rs.swap(gPreviewAsync.rSpec);
+		rst.swap(gPreviewAsync.rDevState);
 	}
 	if (gen != gPreviewAsync.nextGen) return; // stale (dropped frame)
 	if (!gDevice || gDevice->mXRes != rw || gDevice->mYRes != rh) return;
@@ -2013,6 +2022,7 @@ static void preview_async_poll()
 	memcpy(gBitmapOrig, ro.data(), (size_t)n * 4);
 	memcpy(gBitmapProc, rp.data(), (size_t)n * 4);
 	memcpy(gBitmapSpec, rs.data(), (size_t)n * 4);
+	gDevice->restore_preview_state(rst);
 	gImageEpoch++;
 	update_texture(gTextureOrig, gBitmapOrig);
 	update_texture(gTextureProc, gBitmapProc);
@@ -2480,10 +2490,19 @@ int main(int aParamc, char**aParams)
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
 			unsigned int col1 = gBitmapSpec[0];
+			ZXSpectrumDevice *zx = dynamic_cast<ZXSpectrumDevice*>(gDevice);
+			unsigned char attr1 = zx ? zx->mSpectrumAttributes[0] : 0;
+			unsigned char bitm1 = zx ? zx->mSpectrumBitmap[0] : 0;
 			if (gImageEpoch == epoch || col1 == 0)
 			{
 				fprintf(stderr, "FAIL preview: first async frame not applied (epoch=%u col=%08x)\n",
 					gImageEpoch, col1);
+				preview_async_stop();
+				return 1;
+			}
+			if (!zx || (attr1 == 0 && bitm1 == 0))
+			{
+				fprintf(stderr, "FAIL preview: device attribute/bitmap state not restored\n");
 				preview_async_stop();
 				return 1;
 			}
@@ -2500,10 +2519,16 @@ int main(int aParamc, char**aParams)
 				preview_async_poll();
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
-			unsigned int col2 = gBitmapSpec[0]; fprintf(stderr, "DBG col1=%08x col2=%08x orig=%08x proc=%08x spec=%08x epoch=%u\\n", col1, col2, gBitmapOrig[0], gBitmapProc[0], gBitmapSpec[0], gImageEpoch);
+			unsigned int col2 = gBitmapSpec[0];
 			if (gImageEpoch == epoch || col2 == col1)
 			{
 				fprintf(stderr, "FAIL preview: frame did not update (col1=%08x col2=%08x)\n", col1, col2);
+				preview_async_stop();
+				return 1;
+			}
+			if (zx->mSpectrumAttributes[0] == attr1 && zx->mSpectrumBitmap[0] == bitm1)
+			{
+				fprintf(stderr, "FAIL preview: device attribute/bitmap state did not update\n");
 				preview_async_stop();
 				return 1;
 			}
@@ -3216,6 +3241,8 @@ int main(int aParamc, char**aParams)
 				{ bool t = (gOptAutosave != 0); if (ImGui::Checkbox("Autosave every 60 s", &t)) gOptAutosave = t ? 1 : 0; }
 				{ bool t = (gOptAsyncPreview != 0); if (ImGui::Checkbox("Async GUI preview", &t)) gOptAsyncPreview = t ? 1 : 0; }
 				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Process preview frames in a worker thread (drop-frame);\nfalls back to sync when unavailable");
+				{ bool t = gOptVideoMute; if (ImGui::Checkbox("Mute video audio", &t)) gOptVideoMute = t; }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mute audio during video preview playback (export audio is unaffected)");
 				if (ImGui::Combo("UI theme", &gOptTheme, "Classic\0Dark\0Light\0"))
 					apply_ui_style();
 				if (ImGui::SliderFloat("UI scale", &gOptUiScale, 0.75f, 2.0f, "%.2fx"))
@@ -4474,8 +4501,14 @@ int main(int aParamc, char**aParams)
         // frames are applied by poll_video_frame() without blocking the UI.
         if (gVideoPendingFrame >= 0)
         {
-            request_video_frame(gVideoPendingFrame);
+            int seekFrame = gVideoPendingFrame;
+            request_video_frame(seekFrame);
             gVideoPendingFrame = -1;
+            if (gVideoPlaying)
+            {
+                video_audio_restart_at(seekFrame);
+                gAudioWasWant = gAudioShouldPlay;
+            }
         }
         bool dirtyBeforePoll = (gDirty != 0);
         poll_video_frame();
@@ -4503,12 +4536,15 @@ int main(int aParamc, char**aParams)
                 {
                     int loopStart = (gVideoExportIn >= 0 && gVideoExportIn <= playEnd) ? gVideoExportIn : 0;
                     request_video_frame(loopStart);
+                    video_audio_restart_at(loopStart);
+                    gAudioWasWant = gAudioShouldPlay;
                 }
                 else
                     gVideoPlaying = false;
             }
         }
 
+        video_audio_sync();
         SDL_GL_SwapWindow(window);
         if (uiSmoke)
         {
@@ -4523,6 +4559,7 @@ int main(int aParamc, char**aParams)
     gFrameLoader.stop();
     preview_async_stop();
     keyframe_thumbs_clear();
+    video_audio_shutdown();
 
     if (uiSmoke)
     {

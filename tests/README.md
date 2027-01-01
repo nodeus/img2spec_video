@@ -133,7 +133,8 @@ CTest skip code 77 when ffmpeg is not available.
 * `cli_info` (`test_cli_info.py`) — `--version` and `--help` without GUI.
 * `preview_selftest` (`--preview-selftest`) — async preview worker updates
   output on a new source frame with ScalePos active (per-thread cache
-  invalidation, `gImageEpoch` refresh).
+  invalidation, `gImageEpoch` refresh) and restores device attribute/bitmap
+  state for the Attrib/bitmap window.
 
 ## Recording baselines for a new platform
 

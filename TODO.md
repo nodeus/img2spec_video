@@ -1,8 +1,10 @@
-# TODO — текущий backlog img2spec_video (после релиза 5.9.5)
+# TODO — текущий backlog img2spec_video (после релиза 5.9.6)
 
 5.9.5: фикс зависания превью видео при перемотке/Play в async-режиме
 (`gSourceVersion` в worker-потоке, `gImageEpoch` при применении результата,
-новый `preview_selftest`). Вошло в 5.9.3/5.9.4/5.9.5: многопоточный `--pipe` (`--pipe-workers N`, `ProcContext` +
+новый `preview_selftest`). 5.9.6: Attribute/Bitmap обновляются в async-режиме
+(копирование preview-состояния устройства) + звук видео (SDL2 audio + ffmpeg
+PCM, Mute video audio). Вошло в 5.9.3/5.9.4/5.9.5/5.9.6: многопоточный `--pipe` (`--pipe-workers N`, `ProcContext` +
 воркеры) и параллельный экспорт, асинхронный GUI-preview, точный ZX3x64
 lookup (5.22→2.81 мс/кадр), ScalePos fast-path/кэш ресемплинга, кастомные
 палитры (редактор + JSON), превью ключей, тултипы MonoDither/экспорта,
