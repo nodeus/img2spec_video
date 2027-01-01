@@ -86,7 +86,7 @@ GUI export, progress and cancellation use the cross-platform triple-pipe pipelin
 ### Video Keyframes
 
 - Save full modifier + device snapshots at specific frames
-- Auto-capture: any parameter change on current frame creates/updates a keyframe (Options → Auto keyframe on parameter change; when off, use Update key / Add key buttons only)
+- Auto-capture: any parameter change on current frame creates/updates a keyframe (Options → Auto keyframe on parameter change, default off; use Update key / Add key buttons, or enable auto-capture)
 - Hold semantics: settings apply from keyframe until the next one
 - **Interpolation**: smooth parameter transitions between keyframes (checkbox + `--interpolate` CLI flag)
 - Timeline markers (red diamonds) show keyframe positions

@@ -169,7 +169,7 @@ int gOptScrubSkip = 1;   // video scrub refresh every N-th frame (1 = every fram
 int gOptTheme = 0;       // 0 Classic, 1 Dark, 2 Light
 float gOptUiScale = 1.0f; // UI + font scale for HiDPI (0.75 .. 2.0)
 int gOptKeyEase = 0;     // 0 linear, 1 smoothstep ease-in-out
-bool gOptKeyAutoCapture = true; // auto-create/update keyframe on modifier changes
+bool gOptKeyAutoCapture = false; // default off: keyframes only via Add/Update key buttons
 bool gWindowKeyframes = false;
 bool gWindowPalette = false;
 float gLastProcessMs = 0.0f;
@@ -1524,7 +1524,7 @@ int main(int aParamc, char**aParams)
 			RGBModifier *rgb = new RGBModifier;
 			rgb->mR = 0.33f;
 			addModifier(rgb);
-			gOptKeyAutoCapture = false; // verify Config persistence of the option
+			gOptKeyAutoCapture = true; // verify Config persistence of the option (default is off)
 			std::string path = platform::path_join(
 				gUserConfigDir[0] ? gUserConfigDir : gStartupCwd, "_selftest_autosave.isw");
 			if (!saveworkspace_to(path.c_str()))
@@ -1543,7 +1543,7 @@ int main(int aParamc, char**aParams)
 				fprintf(stderr, "FAIL autosave: restored state mismatch\n");
 				return 1;
 			}
-			if (gOptKeyAutoCapture)
+			if (!gOptKeyAutoCapture)
 			{
 				fprintf(stderr, "FAIL autosave: gOptKeyAutoCapture config not restored\n");
 				return 1;
