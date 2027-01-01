@@ -63,6 +63,12 @@ python3 tests/test_cli.py --exe build/img2spec_video --update
 
 Review the diff and commit the manifests.
 
+Alternatively run the manual GitHub Actions workflow **Record baselines**
+(`.github/workflows/baselines.yml`, `workflow_dispatch`): it builds on Linux
+and macOS, runs both suites with `--update`, re-runs them to verify, and
+uploads `golden_manifest.json` / `cli_manifest.json` as
+`baselines-linux` / `baselines-darwin` artifacts ready to review and commit.
+
 ## Notes / follow-ups
 
 * macOS bundle signing/notarization is not implemented; binaries are plain
