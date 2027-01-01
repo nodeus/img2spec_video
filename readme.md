@@ -74,6 +74,7 @@ PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 - Playback **Loop** (repeats In–Out), scrub **frame skip** (refresh every N-th frame), In/Out jump buttons, `loading...` indicator and last-frame processing time
 - Export **presets** (MP4 x1/x4, MKV x2, GIF x2), **export queue** (Add to queue / Start queue / Clear queue), ffmpeg/ffprobe status check, rough output size/time estimate
 - Export formats validated by end-to-end test `video_export_e2e`
+- Exports without keyframes/dumps automatically use parallel `--pipe-workers` (up to 8 workers) for faster encoding
 
 GUI export, progress and cancellation use the cross-platform triple-pipe pipeline (`ffmpeg → img2spec --pipe → ffmpeg`) and work on Windows, Linux and macOS. The [Terminal video pipeline](#macos) remains available for scripting; ffmpeg and ffprobe must be in PATH (or next to the executable).
 
