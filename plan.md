@@ -178,8 +178,9 @@
 ## P4. Продуктовые доработки
 
 - [x] **CLI/batch** — `--batch <in> <out> --batch-format png|scr|h|inc
-  [--batch-recursive]`, `--batch-stdin` (JSON-строки input/output/format),
-  `--preset <file>`; CTest `batch_cli` (папка, рекурсия, stdin).
+  [--batch-recursive]` (структура подкаталогов сохраняется), `--batch-stdin`
+  (JSON-строки input/output/format), `--preset <file>`; CTest `batch_cli`
+  (папка, рекурсия, stdin).
 - [ ] **Пресеты/workspace**
   - Библиотека встроенных пресетов, привязка пресетов к видео/keyframes,
     MRU последних файлов, автосейв рядом с видео.
