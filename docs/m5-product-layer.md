@@ -1,5 +1,7 @@
 # M5: Product layer (v5.9) — preview modes, autosave; fix for Scale/Position
 
+> Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
+
 This increment starts M5 with two workflow features and fixes a long-standing
 Scale/Position bug discovered during UI testing.
 
