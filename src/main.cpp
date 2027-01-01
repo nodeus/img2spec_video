@@ -1900,8 +1900,8 @@ static void build_default_dock_layout(ImGuiID dockspace_id)
 	ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
 	ImGui::DockBuilderSetNodeSize(dockspace_id, dsSize);
 	ImGuiID dock_main = dockspace_id;
-	ImGuiID dock_left = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, 0.17f, NULL, &dock_main);
-	ImGuiID dock_right = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.34f, NULL, &dock_main);
+	ImGuiID dock_left = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, 0.20f, NULL, &dock_main);
+	ImGuiID dock_right = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.38f, NULL, &dock_main);
 	ImGuiID dock_bottom = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Down, 0.26f, NULL, &dock_main);
 	ImGui::DockBuilderDockWindow("Image", dock_main);
 	ImGui::DockBuilderDockWindow("Zoomed output", dock_main);

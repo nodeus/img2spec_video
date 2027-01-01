@@ -35,9 +35,14 @@ public:
 		if (aRGBControls)
 		{
 			ImGui::SameLine();
-			if (ImGui::Checkbox("Red enable", &mR_en)) { gDirty = 1; } ImGui::SameLine();
-			if (ImGui::Checkbox("Green enable", &mG_en)) { gDirty = 1; } ImGui::SameLine();
-			if (ImGui::Checkbox("Blue enable", &mB_en)) { gDirty = 1; }
+			if (ImGui::Checkbox("R##ch", &mR_en)) { gDirty = 1; }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Red channel enabled");
+			ImGui::SameLine();
+			if (ImGui::Checkbox("G##ch", &mG_en)) { gDirty = 1; }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Green channel enabled");
+			ImGui::SameLine();
+			if (ImGui::Checkbox("B##ch", &mB_en)) { gDirty = 1; }
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Blue channel enabled");
 		}
 
 		return ret;

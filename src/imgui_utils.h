@@ -12,7 +12,7 @@ static int complexsliderfloat(char *aName, float *aValue, float aX0, float aX1, 
 	char plusstring[256];
 	char minusstring[256];
 	sprintf(buttonstring, "##%s", aName);
-	sprintf(resetstring, "Reset##%s", aName);
+	sprintf(resetstring, "Rst##%s", aName);
 	sprintf(minusstring, "-##%s", aName);
 	sprintf(plusstring, "+##%s", aName);
 	int modified = 0;
@@ -35,7 +35,7 @@ static int complexsliderint(char *aName, int *aValue, int aX0, int aX1, int aRes
 	char plusstring[256];
 	char minusstring[256];
 	sprintf(buttonstring, "##%s", aName);
-	sprintf(resetstring, "Reset##%s", aName);
+	sprintf(resetstring, "Rst##%s", aName);
 	sprintf(minusstring, "-##%s", aName);
 	sprintf(plusstring, "+##%s", aName);
 	int modified = 0;
