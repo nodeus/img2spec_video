@@ -128,6 +128,9 @@ CTest skip code 77 when ffmpeg is not available.
   ffmpeg/ffprobe.
 * `check_benchmark.py` — regression gate for `benchmark.py` JSON (generous
   ms/frame ceilings, run in Linux CI).
+* `pipe_workers` (`test_pipe_workers.py`) — `--pipe-workers 4` output matches
+  the serial run (zx_filters / zx_dithers / zx_base).
+* `cli_info` (`test_cli_info.py`) — `--version` and `--help` without GUI.
 
 ## Recording baselines for a new platform
 
