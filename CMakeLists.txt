@@ -65,6 +65,9 @@ set(SOURCES
         src/exportmanager.h
         src/keyframes_ui.h
         src/export_ui.h
+        src/image_panel_ui.h
+        src/windows_ui.h
+        src/modifiers_panel_ui.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
