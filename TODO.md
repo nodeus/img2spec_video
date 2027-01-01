@@ -91,9 +91,9 @@ ZX3x64 lookup, platform-артефакты P3, разбиение остальн
 
 - [~] Разбить `main.cpp`: вынесены `core/cli.*`, `core/convert.*`,
       `core/recent_files.*`, `platform/*`, `video/*`, `export_queue.h`,
-      `dither_gallery.h`, `history.h` (Undo/Redo). Осталось: панели Image,
-      Modifiers/Presets, Keyframes, Options, Export; убрать дублирование
-      `#ifdef _WIN32`.
+      `dither_gallery.h`, `history.h` (Undo/Redo), `autosave.h`. Осталось:
+      панели Image, Modifiers/Presets, Keyframes, Options, Export; убрать
+      дублирование `#ifdef _WIN32`.
 - [x] Почистить предупреждения MSVC: сборка Release без C4005/C4390/C4996/
       LNK4217/LNK4044 (`MODULE_API_EXPORTS` для C++ TU, `_CRT_SECURE_NO_WARNINGS`
       точечно, `--whole-archive` только MinGW, пустые `;` заменены). Мёртвый
