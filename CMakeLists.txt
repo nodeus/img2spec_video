@@ -75,6 +75,8 @@ set(SOURCES
         src/ui_chrome.h
         src/modifier_ui.h
         src/fast_resize.h
+        src/selftests.h
+        src/workspace_presets.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
