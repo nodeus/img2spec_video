@@ -129,12 +129,136 @@ static void poll_video_frame()
 	gDirtyPic = 1;
 }
 
+// ---------- Keyframe thumbnails (P1) ----------
+// Source-frame mini previews shown in the Keyframes list. A second FrameLoader
+// decodes small frames asynchronously (one request in flight at a time); GL
+// textures are created/updated only on the main thread.
+struct KeyThumbEntry
+{
+	int frame;
+	int state;   // 0 = none, 1 = requested, 2 = ready, 3 = failed
+	unsigned int tex;
+};
+static video::FrameLoader gKeyThumbLoader;
+static std::vector<KeyThumbEntry> gKeyThumbs;
+static int gKeyThumbW = 0, gKeyThumbH = 0;
+static int gKeyThumbPendingFrame = -1;
+
+static void keyframe_thumbs_clear()
+{
+	gKeyThumbLoader.stop();
+	if (gGlTextureReady)
+	{
+		for (size_t i = 0; i < gKeyThumbs.size(); i++)
+			if (gKeyThumbs[i].tex)
+			{
+				GLuint t = gKeyThumbs[i].tex;
+				glDeleteTextures(1, &t);
+			}
+	}
+	gKeyThumbs.clear();
+	gKeyThumbW = 0;
+	gKeyThumbH = 0;
+	gKeyThumbPendingFrame = -1;
+}
+
+static void keyframe_thumbs_start()
+{
+	keyframe_thumbs_clear();
+	if (!gVideoMode || gVideoWidth <= 0 || gVideoHeight <= 0) return;
+	double scale = 64.0 / (double)gVideoWidth;
+	double sy = 48.0 / (double)gVideoHeight;
+	if (sy < scale) scale = sy;
+	int tw = (int)((double)gVideoWidth * scale + 0.5);
+	int th = (int)((double)gVideoHeight * scale + 0.5);
+	if (tw < 1) tw = 1;
+	if (th < 1) th = 1;
+	if (!gKeyThumbLoader.start(gVideoFilename, tw, th, gVideoFps)) return;
+	gKeyThumbW = tw;
+	gKeyThumbH = th;
+}
+
+static KeyThumbEntry *keyframe_thumb_for(int frame, bool request)
+{
+	if (!gKeyThumbLoader.running() || gKeyThumbW <= 0) return NULL;
+	KeyThumbEntry *e = NULL;
+	for (size_t i = 0; i < gKeyThumbs.size(); i++)
+		if (gKeyThumbs[i].frame == frame) { e = &gKeyThumbs[i]; break; }
+	if (!e)
+	{
+		if (gKeyThumbs.size() >= 256) return NULL;
+		KeyThumbEntry ne;
+		ne.frame = frame;
+		ne.state = 0;
+		ne.tex = 0;
+		gKeyThumbs.push_back(ne);
+		e = &gKeyThumbs.back();
+	}
+	if (request && e->state == 0 && gKeyThumbPendingFrame < 0)
+	{
+		uint64_t tok = gKeyThumbLoader.request(frame);
+		if (tok)
+		{
+			e->state = 1;
+			gKeyThumbPendingFrame = frame;
+		}
+		else
+			e->state = 3;
+	}
+	return e;
+}
+
+static void keyframe_thumbs_poll()
+{
+	if (!gKeyThumbLoader.running()) return;
+	video::FrameResult res;
+	if (!gKeyThumbLoader.take(&res)) return;
+	if (gKeyThumbPendingFrame == res.frame)
+		gKeyThumbPendingFrame = -1;
+	KeyThumbEntry *e = NULL;
+	for (size_t i = 0; i < gKeyThumbs.size(); i++)
+		if (gKeyThumbs[i].frame == res.frame) { e = &gKeyThumbs[i]; break; }
+	if (!e) return;
+	if (!res.ok || gKeyThumbW <= 0 || gKeyThumbH <= 0 ||
+		res.rgb.size() < (size_t)gKeyThumbW * (size_t)gKeyThumbH * 3u)
+	{
+		e->state = 3;
+		return;
+	}
+	if (!gGlTextureReady) { e->state = 0; return; }
+	int n = gKeyThumbW * gKeyThumbH;
+	std::vector<unsigned int> rgba((size_t)n);
+	for (int i = 0; i < n; i++)
+	{
+		unsigned int r = res.rgb[(size_t)i * 3 + 0];
+		unsigned int g = res.rgb[(size_t)i * 3 + 1];
+		unsigned int b = res.rgb[(size_t)i * 3 + 2];
+		rgba[(size_t)i] = r | (g << 8) | (b << 16) | 0xff000000u;
+	}
+	GLuint tex = 0;
+	glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gKeyThumbW, gKeyThumbH, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	if (e->tex)
+	{
+		GLuint old = e->tex;
+		glDeleteTextures(1, &old);
+	}
+	e->tex = tex;
+	e->state = 2;
+}
+
 void load_video(const char *filename)
 {
 	if (!filename) return;
 
 	// Flush any pending sidecar write for the previous video before switching
 	keyframe_flush_sidecar();
+	keyframe_thumbs_clear();
 	// Clear any existing keyframes from previous video
 	keyframe_clear();
 	gVideoPlaying = false;
@@ -176,6 +300,7 @@ void load_video(const char *filename)
 	strcpy(gVideoFilename, filename);
 
 	core::recent::add(gVideoFilename);
+	keyframe_thumbs_start();
 
 	// Load keyframe sidecar before the first frame so a key at frame 0 is
 	// applied to the initially displayed frame.
