@@ -51,7 +51,7 @@ PNG, raw binary SCR (`.scr`), C header (`.h`), assembler include (`.inc`)
 - Modern **Dear ImGui 1.93.2 docking** layout: `Image`/`Zoomed*` centre, `Modifiers`/`Export`/`Keyframes` right, `Add Modifiers`/`Options` left, `Histograms`/`Cell inspector`/`Attrib/bitmap` bottom; drag, tab and save layout (Window → Reset layout restores default).
 - **Undo/Redo** (snapshot-based, debounced, `Ctrl+Z` / `Ctrl+Y`, Edit menu); in keyframe mode separate undo/redo for the keyframe table.
 - **Presets**: Modifiers panel lists `<config>/presets/*.json` (Load/Del/Rename/Save as/Refresh) with built-in starters; File → Load/Save preset dialogs for arbitrary paths; overwrite/delete confirmations and status messages.
-- **Autosave** to `<config>/img2spec_autosave.isw` every 60 s while editing (File → Recover autosave).
+- **Autosave** every 60 s while editing: `<video>.autosave.isw` next to the video in video mode, `<config>/img2spec_autosave.isw` otherwise (File → Recover autosave).
 - **Preview modes**: `All | Original | Modified | Result | A/B` (A/B = draggable split between Original and Result), persisted in workspace.
 - **Dither galleries** with live thumbnails: Ordered (43), Error Diffusion (19), Mono Dither (11 families); click a thumbnail to pick, parametric ordered entries follow current Variable/Gradient settings.
 - **Cell inspector** window + zoomed tooltips (cell/pixel, Result/Modified/Original RGB, ZX attribute/ink/paper/bright/flash); hover tracking also on main previews.

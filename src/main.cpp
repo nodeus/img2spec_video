@@ -735,8 +735,13 @@ static const Uint32 kAutosaveIntervalMs = 60000;
 
 static void autosave_path(char *out, size_t cap)
 {
-	_snprintf(out, cap, "%s" PATH_SEP "img2spec_autosave.isw",
-		gUserConfigDir[0] ? gUserConfigDir : gStartupCwd);
+	// In video mode keep the workspace autosave next to the video so it
+	// travels with the keyframe sidecar; image mode uses the config dir.
+	if (gVideoMode && gVideoFilename[0])
+		_snprintf(out, cap, "%s.autosave.isw", gVideoFilename);
+	else
+		_snprintf(out, cap, "%s" PATH_SEP "img2spec_autosave.isw",
+			gUserConfigDir[0] ? gUserConfigDir : gStartupCwd);
 }
 
 static std::string history_serialize()
@@ -2461,6 +2466,13 @@ int main(int aParamc, char**aParams)
 					char ap[MAX_PATH];
 					autosave_path(ap, sizeof(ap));
 					FILE *af = fopen(ap, "rb");
+					if (!af && gVideoMode && gVideoFilename[0])
+					{
+						// Fall back to the global autosave if the video has none.
+						_snprintf(ap, sizeof(ap), "%s" PATH_SEP "img2spec_autosave.isw",
+							gUserConfigDir[0] ? gUserConfigDir : gStartupCwd);
+						af = fopen(ap, "rb");
+					}
 					if (af) { fclose(af); loadworkspace(ap); }
 				}
 				ImGui::Separator();

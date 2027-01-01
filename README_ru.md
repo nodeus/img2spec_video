@@ -47,7 +47,7 @@ PNG, бинарный SCR (`.scr`), C-заголовок (`.h`), ассембл�
 - Современный **Dear ImGui 1.93.2 docking**: `Image`/`Zoomed*` в центре, `Modifiers`/`Export`/`Keyframes` справа, `Add Modifiers`/`Options` слева, `Histograms`/`Cell inspector`/`Attrib/bitmap` снизу; окна можно перетаскивать, объединять во вкладки, раскладка сохраняется (Window → Reset layout сбрасывает).
 - **Undo/Redo** (снапшоты, дебаунс, `Ctrl+Z`/`Ctrl+Y`, меню Edit); в режиме keyframes — отдельные undo/redo таблицы ключей.
 - **Пресеты**: панель Modifiers показывает `<config>/presets/*.json` (Load/Del/Ren/Save as/Refresh) + встроенные стартовые пресеты; File → Load/Save preset для произвольных путей; подтверждения перезаписи/удаления, статус-сообщения.
-- **Автосохранение** в `<config>/img2spec_autosave.isw` раз в 60 с при изменениях (File → Recover autosave).
+- **Автосохранение** раз в 60 с при изменениях: в видео-режиме `<video>.autosave.isw` рядом с видео, иначе `<config>/img2spec_autosave.isw` (File → Recover autosave).
 - **Режимы превью**: `All | Original | Modified | Result | A/B` (A/B — перетаскиваемая граница Original/Result), сохраняется в workspace.
 - **Галереи dither** с превью: Ordered (43), Error Diffusion (19), Mono Dither (11 семейств); клик выбирает паттерн, параметрические ordered учитывают текущие Variable/Gradient.
 - **Инспектор ячейки** и тултипы в Zoomed-видах (ячейка/пиксель, RGB Result/Modified/Original, атрибут ZX, ink/paper/bright/flash); работает и на основных превью.
