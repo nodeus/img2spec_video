@@ -69,6 +69,8 @@ set(SOURCES
         src/windows_ui.h
         src/modifiers_panel_ui.h
         src/preview_async.h
+        src/pipe_loop.h
+        src/custom_palette.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
