@@ -77,6 +77,7 @@ set(SOURCES
         src/fast_resize.h
         src/selftests.h
         src/workspace_presets.h
+        src/main_loop_helpers.h
 
         src/zxspectrumdevice.h
         src/zx3x64device.h
