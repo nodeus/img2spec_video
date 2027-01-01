@@ -1,5 +1,7 @@
 # M6: Release packaging for Windows, Linux and macOS (v5.9)
 
+> Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
+
 M6 adds reproducible packaging and release automation on top of the CMake
 build. Version remains **5.9** (`VERSION` in `src/main.cpp`); the package
 version is set in `CMakeLists.txt` (`CPACK_PACKAGE_VERSION_*`).

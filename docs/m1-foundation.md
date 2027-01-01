@@ -1,5 +1,7 @@
 # M1: platform, video and CLI foundation (v5.9)
 
+> Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
+
 M1 extracts the OS-facing parts of the monolithic v5.9 entry point into small
 modules, moves the build to C++17 and removes SDL/OpenGL initialization from
 all non-GUI execution paths. Behaviour and output formats are unchanged: the

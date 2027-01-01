@@ -24,8 +24,17 @@ static int gLastInterpFrame = -1;  // frame cached by interpolated apply
 
 // --- Video keyframes ---
 
-// Build sidecar path: <video_filename>.keyframes.json
+// Build sidecar path: <video_filename>.keyframes.json next to the video file.
 static void keyframe_sidecar_path(char *out, int outSize)
+{
+	if (gVideoFilename[0])
+		_snprintf(out, outSize, "%s.keyframes.json", gVideoFilename);
+	else
+		_snprintf(out, outSize, "%s" PATH_SEP "video.keyframes.json", gStartupCwd);
+}
+
+// Legacy sidecar location (basename in startup cwd) kept as read fallback.
+static void keyframe_sidecar_legacy_path(char *out, int outSize)
 {
 	const char *base = strrchr(gVideoFilename, '\\');
 	if (!base) base = strrchr(gVideoFilename, '/');
@@ -566,6 +575,12 @@ static void keyframe_load_sidecar()
 	keyframe_sidecar_path(path, sizeof(path));
 
 	JSON_Value *root_value = json_parse_file(path);
+	if (!root_value)
+	{
+		// Fallback: older versions stored the sidecar in the startup cwd.
+		keyframe_sidecar_legacy_path(path, sizeof(path));
+		root_value = json_parse_file(path);
+	}
 	if (!root_value) return;  // no sidecar — fine
 
 	JSON_Object *root = json_value_get_object(root_value);

@@ -1,5 +1,7 @@
 # M4: UI foundation — ImGui docking upgrade, history and presets (v5.9)
 
+> Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
+
 M4 starts the UI/UX work. The vendored ImGui 1.47 WIP (2016) has been
 replaced with the current **Dear ImGui 1.93.2 WIP docking branch**, the main
 window now uses a real DockSpace, and the first product-layer features are in

@@ -1,5 +1,7 @@
 # M3: processing performance (v5.9)
 
+> Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
+
 M3 targets the per-frame processing cost of the pipe/video/export path. All
 optimizations are output-preserving: the 12 golden pipe cases, 4 CLI exports
 and keyframe/frame-loader tests still pass against the existing `win32`

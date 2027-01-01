@@ -1,5 +1,7 @@
 # M0 baseline (v5.9)
 
+> Статус релиза 5.9.0: этап реализован и включён в релиз (см. CHANGELOG.md, docs/release-notes-5.9.0.md).
+
 Captured from the unmodified v5.9 Windows x64 MSVC Release build before M1
 refactoring starts. This document records the compatibility and performance
 baseline that later stages are compared against.
