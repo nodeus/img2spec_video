@@ -36,8 +36,10 @@
       `<config>/recent.txt`, Clear recent).
 - [x] Расширены встроенные пресеты: `ZX Ordered Bayer 8x8`,
       `ZX Mono Riemersma` (примеры стеков) к базовым ZX/ZX3x64/C64.
-- [ ] **Пресеты/workspace**: привязка пресетов к видео/keyframes, автосейв
-      рядом с видео.
+- [x] Автосейв workspace в видео-режиме пишется рядом с видео
+      (`<video>.autosave.isw`), Recover autosave ищет его и падает обратно на
+      глобальный `<config>/img2spec_autosave.isw`.
+- [ ] **Пресеты/workspace**: привязка пресетов к видео/keyframes.
 - [x] Рекурсивный `--batch` с сохранением структуры каталогов
       (`--batch-recursive`: относительные пути сохраняются под out-dir).
 
