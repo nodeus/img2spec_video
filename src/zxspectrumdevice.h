@@ -110,60 +110,69 @@ public:
 		int b = (c >> 0) & 0xff;
 		int end = first + count;
 		if (end > 208) end = 208;
-		int bestkey = 0x7fffffff;
-		int start = first;
+		// Exact direct-mapped cache: keyed by (first,count,RGB24), so results
+		// are bit-identical to the scan below (including index tie-break).
+		{
+			struct SpecCacheEntry { uint64_t key; int idx; };
+			static SpecCacheEntry s_cache[8192];
+			uint64_t key = ((uint64_t)(unsigned)first << 56) |
+				((uint64_t)(unsigned)count << 40) |
+				(uint64_t)((unsigned)r << 16 | (unsigned)g << 8 | (unsigned)b);
+			uint32_t slot = (uint32_t)((key * 11400714819323198485ull) >> 51) & 8191u;
+			if (s_cache[slot].key == key)
+				return s_cache[slot].idx;
+			int bestkey2 = 0x7fffffff;
+			int start2 = first;
 #ifdef IMG2SPEC_SSE2_PALETTE
-		if (end - start >= 8)
-		{
-			/* pmaddwd computes dr^2+dg^2 for 4 entries at once; the index is
-			   packed into the low byte so the lowest index wins ties. */
-			__m128i vrg = _mm_set1_epi32((int)(((unsigned)g << 16) | (unsigned)r));
-			__m128i vb = _mm_set1_epi16((short)b);
-			__m128i zero = _mm_setzero_si128();
-			__m128i minv = _mm_set1_epi32(0x7fffffff);
-			for (i = start; i + 8 <= end; i += 8)
+			if (end - start2 >= 8)
 			{
-				for (int half = 0; half < 2; half++)
+				__m128i vrg = _mm_set1_epi32((int)(((unsigned)g << 16) | (unsigned)r));
+				__m128i vb = _mm_set1_epi16((short)b);
+				__m128i zero = _mm_setzero_si128();
+				__m128i minv = _mm_set1_epi32(0x7fffffff);
+				for (i = start2; i + 8 <= end; i += 8)
 				{
-					int ii = i + half * 4;
-					__m128i prg = _mm_loadu_si128((const __m128i*)(gSpecPalRG + ii * 2));
-					__m128i drg = _mm_sub_epi16(vrg, prg);
-					__m128i sum = _mm_madd_epi16(drg, drg);
-					__m128i pb = _mm_loadl_epi64((const __m128i*)(gSpecPalB + ii));
-					__m128i db = _mm_sub_epi16(vb, pb);
-					__m128i sqb = _mm_mullo_epi16(db, db);
-					__m128i b32 = _mm_unpacklo_epi16(sqb, zero);
-					__m128i dist = _mm_add_epi32(sum, b32);
-					__m128i idx = _mm_loadu_si128((const __m128i*)(gSpecPalIdx + ii));
-					__m128i key = _mm_or_si128(_mm_slli_epi32(dist, 8), idx);
-					__m128i m = _mm_cmplt_epi32(key, minv);
-					minv = _mm_or_si128(_mm_and_si128(m, key), _mm_andnot_si128(m, minv));
+					for (int half = 0; half < 2; half++)
+					{
+						int ii = i + half * 4;
+						__m128i prg = _mm_loadu_si128((const __m128i*)(gSpecPalRG + ii * 2));
+						__m128i drg = _mm_sub_epi16(vrg, prg);
+						__m128i sum = _mm_madd_epi16(drg, drg);
+						__m128i pb = _mm_loadl_epi64((const __m128i*)(gSpecPalB + ii));
+						__m128i db = _mm_sub_epi16(vb, pb);
+						__m128i sqb = _mm_mullo_epi16(db, db);
+						__m128i b32 = _mm_unpacklo_epi16(sqb, zero);
+						__m128i dist = _mm_add_epi32(sum, b32);
+						__m128i idx = _mm_loadu_si128((const __m128i*)(gSpecPalIdx + ii));
+						__m128i kk = _mm_or_si128(_mm_slli_epi32(dist, 8), idx);
+						__m128i m = _mm_cmplt_epi32(kk, minv);
+						minv = _mm_or_si128(_mm_and_si128(m, kk), _mm_andnot_si128(m, minv));
+					}
 				}
+				if (i > start2)
+				{
+					int tmp[4];
+					_mm_storeu_si128((__m128i*)tmp, minv);
+					for (int k = 0; k < 4; k++)
+						if (tmp[k] < bestkey2) bestkey2 = tmp[k];
+				}
+				start2 = i;
 			}
-			if (i > start)
-			{
-				int tmp[4];
-				_mm_storeu_si128((__m128i*)tmp, minv);
-				for (int k = 0; k < 4; k++)
-					if (tmp[k] < bestkey) bestkey = tmp[k];
-			}
-			start = i;
-		}
 #endif
-		for (i = start; i < end; i++)
-		{
-			int dr = r - gSpecPalR[i];
-			int dg = g - gSpecPalG[i];
-			int db = b - gSpecPalB[i];
-			int dist = dr * dr + dg * dg + db * db;
-			/* key = (dist << 8) | index keeps lowest-index tie-break */
-			int key = (dist << 8) | i;
-			if (key < bestkey)
+			for (i = start2; i < end; i++)
 			{
-				bestkey = key;
+				int dr = r - gSpecPalR[i];
+				int dg = g - gSpecPalG[i];
+				int db = b - gSpecPalB[i];
+				int dist = dr * dr + dg * dg + db * db;
+				int kk = (dist << 8) | i;
+				if (kk < bestkey2) bestkey2 = kk;
 			}
+			int result = bestkey2 & 255;
+			s_cache[slot].key = key;
+			s_cache[slot].idx = result;
+			return result;
 		}
-		return bestkey & 255;
 	}
 
 	virtual int estimate_rgb(int c)
