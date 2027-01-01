@@ -115,8 +115,7 @@ public:
 					mTempSize = h * w;
 				}
 				temp = mTemp;
-			if (mHQ && !(mScale == 1.0f &&
-				gSourceImageX == gDevice->mXRes && gSourceImageY == gDevice->mYRes))
+			if (mHQ && !(w == gSourceImageX && h == gSourceImageY))
 			{
 				stbir_resize_uint8(
 					(unsigned char*)gSourceImageData, gSourceImageX, gSourceImageY, 0,
