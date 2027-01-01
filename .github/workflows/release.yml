@@ -28,15 +28,15 @@ jobs:
             platform: linux
             suffix: linux-x64.tar.gz
             archive_glob: "*.tar.gz"
-          - name: macOS arm64
-            os: macos-15
+          - name: macOS x64
+            os: macos-15-intel
             platform: darwin
-            suffix: macos-arm64.zip
+            suffix: macos-x64.zip
             archive_glob: "*.zip"
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Determine version
         id: ver
@@ -53,7 +53,7 @@ jobs:
           echo "Determined version: full=$ref short=$short"
 
       - name: Set up Python 3
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -107,7 +107,7 @@ jobs:
 
       - name: Upload platform baselines
         if: runner.os != 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: baselines-${{ matrix.platform }}
           path: |
@@ -157,7 +157,7 @@ jobs:
           echo "ASSET_SHA=$asset.sha256" >> "$GITHUB_ENV"
 
       - name: Upload package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ASSET }}
           path: |
@@ -166,7 +166,7 @@ jobs:
 
       - name: Upload Linux deb artifact
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ASSET_DEB }}
           path: |
@@ -175,7 +175,7 @@ jobs:
 
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             ${{ env.ASSET }}
@@ -184,7 +184,7 @@ jobs:
 
       - name: Attach Linux deb to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Linux'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             ${{ env.ASSET_DEB }}
@@ -198,13 +198,13 @@ jobs:
       contents: write
     steps:
       - name: Checkout develop
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: develop
           fetch-depth: 0
 
       - name: Download platform baselines
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: baseline-artifacts
 
